@@ -23,7 +23,7 @@ data class DirEntry(
             isDir,
             name,
             p.tmdbId,
-            url.contains("/TV-Series/", ignoreCase = true),
+            Names.isTvPath(url),
             modified,
         )
     }
@@ -117,6 +117,13 @@ object Names {
     fun baseName(name: String) = name.substringBeforeLast('.', name)
     fun isHidden(name: String) = name.startsWith("_") || name.startsWith(".")
     fun isSubDir(name: String) = name.lowercase() in SUB_DIRS
+
+    /** Folder paths that hold series: /TV-Series/, /TV Series/, /TV-Shows/, /Series/ ... */
+    fun isTvPath(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("/tv-series/") || u.contains("/tv%20series/") || u.contains("/tv-shows/") ||
+            u.contains("/tv%20shows/") || u.contains("/series/")
+    }
 
     /** Letters and digits only, lower case: used to match a TMDB title against a folder title. */
     fun norm(s: String): String = s.lowercase().filter { it.isLetterOrDigit() }
