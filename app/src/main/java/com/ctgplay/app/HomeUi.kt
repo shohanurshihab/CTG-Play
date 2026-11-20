@@ -48,8 +48,8 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
     val roots = remember { Store.roots() }
     val recents = remember { Store.recents() }
     val myList = remember { Store.myList() }
-    val n = Indexer.count
-    val added = remember(n) { Indexer.items.take(30) }
+    val indexRevision = Indexer.revision
+    val added = remember(indexRevision) { Indexer.items.take(30) }
     val listState = remember { Memory.list("home") }
     var hero by remember { mutableStateOf<HeroInfo?>(null) }
     val restoreUrl = remember { Memory.takeRestore() }

@@ -134,8 +134,9 @@ fun LibraryScreen(
     var entries by remember(url) { mutableStateOf<List<DirEntry>?>(null) }
     var error by remember(url) { mutableStateOf<String?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
-    var sortNew by remember(url) { mutableStateOf(false) }
-    var query by remember(url) { mutableStateOf("") }
+    val savedFilter = remember(url) { Memory.libraryFilter(url) }
+    var sortNew by remember(url) { mutableStateOf(savedFilter.newestFirst) }
+    var query by remember(url) { mutableStateOf(savedFilter.query) }
     var added by remember(url) { mutableStateOf(false) }
     var initialDone by remember(url) { mutableStateOf(false) }
     val restoreUrl = remember(url) { Memory.takeRestore() }
@@ -184,7 +185,10 @@ fun LibraryScreen(
         if (error != null) {
             FocusButton("Retry") { attempt++ }
         }
-        FocusButton(if (sortNew) "Sort: Newest" else "Sort: A-Z") { sortNew = !sortNew }
+        FocusButton(if (sortNew) "Sort: Newest" else "Sort: A-Z") {
+            sortNew = !sortNew
+            Memory.saveLibraryFilter(url, Memory.LibraryFilter(query, sortNew))
+        }
         if (titles.isNotEmpty()) {
             FocusButton(if (added) "Added to Home" else "Add to Home") {
                 Store.addRoot(Root(rowName, url))
@@ -209,7 +213,10 @@ fun LibraryScreen(
                 controls()
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        Memory.saveLibraryFilter(url, Memory.LibraryFilter(query, sortNew))
+                    },
                     singleLine = true,
                     placeholder = { Text("Filter") },
                     modifier = Modifier.width(170.dp),
@@ -231,7 +238,10 @@ fun LibraryScreen(
                 }
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        Memory.saveLibraryFilter(url, Memory.LibraryFilter(query, sortNew))
+                    },
                     singleLine = true,
                     placeholder = { Text("Filter this folder") },
                     modifier = Modifier.fillMaxWidth(),
@@ -306,7 +316,8 @@ fun LibraryScreen(
 fun SearchScreen(onOpen: (Movie) -> Unit) {
     var query by remember { mutableStateOf("") }
     val n = Indexer.count
-    val results = remember(query, n) {
+    val revision = Indexer.revision
+    val results = remember(query, n, revision) {
         if (query.trim().length >= 2) Indexer.search(query) else Indexer.items.take(60)
     }
     val focus = remember { FocusRequester() }

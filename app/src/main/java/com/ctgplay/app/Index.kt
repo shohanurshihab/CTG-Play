@@ -1,5 +1,6 @@
 package com.ctgplay.app
 
+import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,6 +39,8 @@ object Indexer {
     var count by mutableStateOf(0)
     var running by mutableStateOf(false)
     var status by mutableStateOf("")
+    var revision by mutableStateOf(0)
+        private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -46,16 +49,17 @@ object Indexer {
     /** Reads the saved index from disk (once). */
     fun load() {
         if (items.isNotEmpty()) return
-        val f = file()
-        if (!f.exists()) return
+        val saved = AtomicFile(file())
         val list = ArrayList<Movie>()
         try {
-            f.forEachLine { line ->
-                if (line.isNotBlank()) {
-                    try {
-                        list.add(Movie.fromJson(JSONObject(line)))
-                    } catch (e: Exception) {
-                        // skip a damaged line
+            saved.openRead().bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    if (line.isNotBlank()) {
+                        try {
+                            list.add(Movie.fromJson(JSONObject(line)))
+                        } catch (e: Exception) {
+                            // skip a damaged line
+                        }
                     }
                 }
             }
@@ -65,6 +69,7 @@ object Indexer {
         items = list
         byTitle = null
         count = list.size
+        revision++
     }
 
     fun startIfNeeded() {
@@ -123,15 +128,11 @@ object Indexer {
             }
 
             val list = dedupe(found.values.toList()).sortedByDescending { it.modified }
+            save(list)
             items = list
             byTitle = null
             count = list.size
-            file().bufferedWriter().use { w ->
-                for (m in list) {
-                    w.write(m.toJson().toString())
-                    w.newLine()
-                }
-            }
+            revision++
             status = "Indexed ${list.size} titles"
         } catch (e: CancellationException) {
             throw e
@@ -139,6 +140,23 @@ object Indexer {
             status = "Indexing failed: " + (e.message ?: "unknown error")
         } finally {
             running = false
+        }
+    }
+
+    private fun save(list: List<Movie>) {
+        val saved = AtomicFile(file())
+        val stream = saved.startWrite()
+        try {
+            val writer = stream.bufferedWriter(Charsets.UTF_8)
+            for (m in list) {
+                writer.write(m.toJson().toString())
+                writer.newLine()
+            }
+            writer.flush()
+            saved.finishWrite(stream)
+        } catch (e: Exception) {
+            saved.failWrite(stream)
+            throw e
         }
     }
 

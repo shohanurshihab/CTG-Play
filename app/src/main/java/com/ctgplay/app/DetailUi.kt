@@ -191,7 +191,7 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
     }
 
     val r = root
-    val playbackMovie = remember(movie, Indexer.count) {
+    val playbackMovie = remember(movie, Indexer.revision) {
         movie.copy(serverUrls = Indexer.matchServers(movie))
     }
     val seasons = remember(r) { r?.dirs.orEmpty().sortedBy { Names.natKey(it.name) } }

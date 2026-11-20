@@ -184,22 +184,34 @@ object MetaRepo {
 
     fun clearMem() = mem.clear()
 
+    private fun stableCacheKey(m: Movie): String {
+        val kind = if (m.tv) "tv" else "movie"
+        return m.tmdbId?.let { "tmdb:$kind:$it" }
+            ?: "title:$kind:${Names.norm(m.title)}:${m.year.orEmpty()}"
+    }
+
     suspend fun get(m: Movie): Meta? {
-        mem[m.url]?.let { return if (it.found) it else null }
+        val stableKey = stableCacheKey(m)
+        mem[stableKey]?.let { return if (it.found) it else null }
+        Store.getMeta(stableKey)?.let {
+            mem[stableKey] = it
+            return if (it.found) it else null
+        }
         Store.getMeta(m.url)?.let {
-            mem[m.url] = it
+            mem[stableKey] = it
+            Store.putMeta(stableKey, it)
             return if (it.found) it else null
         }
         val key = Store.tmdbKey
         if (key.isBlank() || authFailed) return null
 
         return gate.withPermit {
-            mem[m.url]?.let { return@withPermit if (it.found) it else null }
+            mem[stableKey]?.let { return@withPermit if (it.found) it else null }
             try {
                 val found = Tmdb.lookup(key, m)
                 val meta = found ?: Meta.NONE
-                mem[m.url] = meta
-                Store.putMeta(m.url, meta)
+                mem[stableKey] = meta
+                Store.putMeta(stableKey, meta)
                 found
             } catch (e: CancellationException) {
                 throw e

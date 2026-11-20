@@ -62,13 +62,20 @@ internal val PosterW: Dp get() = if (Device.tv) 125.dp else 108.dp
 
 /** Remembers scroll positions and the focused item so that Back lands where you left (TV). */
 object Memory {
+    data class LibraryFilter(val query: String = "", val newestFirst: Boolean = false)
+
     private val focus = HashMap<String, String>()
     private val lists = HashMap<String, LazyListState>()
     private val grids = HashMap<String, LazyGridState>()
+    private val libraryFilters = HashMap<String, LibraryFilter>()
     var restore: String? = null
 
     fun list(key: String): LazyListState = lists.getOrPut(key) { LazyListState() }
     fun grid(key: String): LazyGridState = grids.getOrPut(key) { LazyGridState() }
+    fun libraryFilter(url: String): LibraryFilter = libraryFilters[url] ?: LibraryFilter()
+    fun saveLibraryFilter(url: String, filter: LibraryFilter) {
+        libraryFilters[url] = filter
+    }
 
     fun setFocus(screen: String, url: String) {
         focus[screen] = url
@@ -86,6 +93,7 @@ object Memory {
         focus.clear()
         lists.clear()
         grids.clear()
+        libraryFilters.clear()
         restore = null
     }
 }

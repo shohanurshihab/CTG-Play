@@ -104,21 +104,23 @@ class PlayerActivity : Activity() {
     private fun addPlayerControls() {
         val basic = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)
         val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
-        serverButton = addControl(basic, "Choose server", "⇄") { showServerPicker() }
-        addControl(extra, "Subtitles", "CC") { showSubtitlePicker() }
-        addControl(extra, "Open in external player", "↗") { openExternal() }
-        addControl(extra, "Share video", "⇧") { shareVideo() }
-        addControl(extra, "Volume", "♪") { showVolumeControl() }
+        serverButton = addControl(basic, "Choose server", "Server") { showServerPicker() }
+        addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
+        addControl(extra, "Open in external player", "External") { openExternal() }
+        addControl(extra, "Share video", "Share") { shareVideo() }
+        addControl(extra, "Volume", "Volume") { showVolumeControl() }
     }
 
-    private fun addControl(parent: LinearLayout, description: String, icon: String, action: () -> Unit): TextView =
+    private fun addControl(parent: LinearLayout, description: String, label: String, action: () -> Unit): TextView =
         TextView(this).apply {
-            text = icon
-            textSize = 19f
+            text = label
+            textSize = 12f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
+            minWidth = dp(52)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             contentDescription = description
             setBackgroundResource(android.R.drawable.list_selector_background)
             setOnClickListener {
@@ -126,7 +128,7 @@ class PlayerActivity : Activity() {
                 view.showController()
                 action()
             }
-            parent.addView(this, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
         }
@@ -175,10 +177,11 @@ class PlayerActivity : Activity() {
         )
 
         lockButton = TextView(this).apply {
-            textSize = 22f
+            textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setPadding(dp(8), dp(8), dp(8), dp(8))
+            minWidth = dp(68)
             setBackgroundColor(Color.argb(190, 0, 0, 0))
             isFocusable = true
             isClickable = true
@@ -192,7 +195,7 @@ class PlayerActivity : Activity() {
         }
         rootView.addView(
             lockButton,
-            FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply {
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply {
                 setMargins(0, dp(18), dp(18), 0)
             },
         )
@@ -201,7 +204,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun updateLockButton() {
-        lockButton.text = if (locked) "🔒" else "🔓"
+        lockButton.text = if (locked) "Unlock" else "Lock"
         lockButton.contentDescription = if (locked) "Unlock player" else "Lock player"
     }
 
