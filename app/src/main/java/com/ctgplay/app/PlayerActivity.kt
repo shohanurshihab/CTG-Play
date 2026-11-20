@@ -229,8 +229,10 @@ class PlayerActivity : Activity() {
                 if (seasonNumber != null && episodeNumber != null) "Season ${seasonNumber.toInt()}  •  Episode ${episodeNumber.toInt()}" else null,
             ).joinToString("\n")
         } else {
-            listOf(showName, filename.takeIf { !it.equals(showName, ignoreCase = true) })
-                .filter(String::isNotBlank)
+            listOfNotNull(
+                showName.takeIf(String::isNotBlank),
+                filename.takeIf { !it.equals(showName, ignoreCase = true) },
+            )
                 .joinToString("\n")
         }
         handler.removeCallbacks(hideTitleOverlay)
