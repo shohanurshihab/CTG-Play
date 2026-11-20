@@ -1,0 +1,475 @@
+package com.ctgplay.app
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.io.File
+
+const val SOURCES = "sources://"
+
+/** Poster grid used by Library, Search and My List. [header] can add full-width items above the posters. */
+@Composable
+fun PosterGrid(
+    movies: List<Movie>,
+    state: LazyGridState,
+    screenKey: String,
+    restoreUrl: String?,
+    focusFirst: Boolean,
+    initialDone: Boolean,
+    onDone: () -> Unit,
+    onOpen: (Movie) -> Unit,
+    modifier: Modifier = Modifier,
+    header: LazyGridScope.() -> Unit = {},
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(if (Device.tv) 128.dp else 104.dp),
+        state = state,
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = Pad, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        header()
+        gridItemsIndexed(movies, key = { _, m -> m.url }) { i, m ->
+            PosterCard(
+                m,
+                autoFocus = !initialDone && (if (restoreUrl != null) m.url == restoreUrl else (focusFirst && i == 0)),
+                onAutoFocused = onDone,
+                onFocus = { mv, _ -> Memory.setFocus(screenKey, mv.url) },
+            ) { onOpen(m) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- library root (sources)
+
+@Composable
+fun LibraryRootScreen(onEnter: (Screen) -> Unit) {
+    val sources = remember { Store.sources() }
+    val state = remember { Memory.grid("library-root") }
+    var initialDone by remember { mutableStateOf(false) }
+    val restoreUrl = remember { Memory.takeRestore() }
+
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "Library",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = Pad, vertical = 8.dp),
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(if (Device.tv) 210.dp else 150.dp),
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = Pad, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            gridItemsIndexed(sources, key = { _, s -> s.url }) { i, s ->
+                FolderTile(
+                    s.name,
+                    autoFocus = !initialDone && (if (restoreUrl != null) s.url == restoreUrl else i == 0),
+                    onAutoFocused = { initialDone = true },
+                ) {
+                    Memory.setFocus("lib:$SOURCES", s.url)
+                    onEnter(Screen.Library(s.url, s.name))
+                }
+            }
+            item(key = "downloads") {
+                FolderTile("Downloads (on this device)") { onEnter(Screen.Downloads) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- one folder: tiles and posters
+
+@Composable
+fun LibraryScreen(
+    url: String,
+    title: String,
+    onEnter: (Screen) -> Unit,
+    onOpen: (Movie) -> Unit,
+) {
+    var entries by remember(url) { mutableStateOf<List<DirEntry>?>(null) }
+    var error by remember(url) { mutableStateOf<String?>(null) }
+    var attempt by remember(url) { mutableStateOf(0) }
+    var sortNew by remember(url) { mutableStateOf(false) }
+    var query by remember(url) { mutableStateOf("") }
+    var added by remember(url) { mutableStateOf(false) }
+    var initialDone by remember(url) { mutableStateOf(false) }
+    val restoreUrl = remember(url) { Memory.takeRestore() }
+    val screenKey = "lib:$url"
+    val gridState = remember(url) { Memory.grid(screenKey) }
+    val rowName = remember(url) {
+        url.trimEnd('/').split('/').takeLast(2).joinToString(" / ") { Uri.decode(it) }
+    }
+    val pathText = remember(url) { Uri.decode(url).substringAfter("://").trim('/') }
+
+    LaunchedEffect(url, attempt) {
+        error = null
+        try {
+            entries = Net.listDir(url, force = attempt > 0)
+                .filter { !Names.isHidden(it.name) && (it.isDir || Names.isVideo(it.name)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Could not load"
+        }
+    }
+
+    val list = entries
+    val folders = remember(list, query, sortNew) {
+        val f = list.orEmpty().filter {
+            it.isDir && !Names.looksLikeTitle(it.name) &&
+                (query.isBlank() || it.name.contains(query, ignoreCase = true))
+        }
+        if (sortNew) f.sortedByDescending { it.modified } else f.sortedBy { Names.natKey(it.name) }
+    }
+    val titles = remember(list, query, sortNew) {
+        val t = list.orEmpty().filter {
+            (!it.isDir || Names.looksLikeTitle(it.name)) &&
+                (query.isBlank() || it.name.contains(query, ignoreCase = true))
+        }
+        val sorted = if (sortNew) t.sortedByDescending { it.modified } else t.sortedBy { Names.natKey(it.name) }
+        sorted.map { it.toMovie() }
+    }
+
+    val controls: @Composable () -> Unit = {
+        if (error != null) {
+            FocusButton("Retry") { attempt++ }
+        }
+        FocusButton(if (sortNew) "Sort: Newest" else "Sort: A-Z") { sortNew = !sortNew }
+        if (titles.isNotEmpty()) {
+            FocusButton(if (added) "Added to Home" else "Add to Home") {
+                Store.addRoot(Root(rowName, url))
+                added = true
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (Device.tv) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(pathText, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                controls()
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("Filter") },
+                    modifier = Modifier.width(170.dp),
+                )
+            }
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    controls()
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("Filter this folder") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        when {
+            error != null -> Text(
+                "Could not load: $error",
+                color = Danger,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 16.dp),
+            )
+            list == null -> Text(
+                "Loading...",
+                color = Dim,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 16.dp),
+            )
+            titles.isEmpty() && folders.isEmpty() -> Text(
+                "Nothing here.",
+                color = Dim,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 16.dp),
+            )
+            titles.isEmpty() -> LazyVerticalGrid(
+                columns = GridCells.Adaptive(if (Device.tv) 210.dp else 150.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = Pad, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                gridItemsIndexed(folders, key = { _, f -> f.url }) { i, f ->
+                    FolderTile(
+                        f.name,
+                        autoFocus = !initialDone && (if (restoreUrl != null) f.url == restoreUrl else i == 0),
+                        onAutoFocused = { initialDone = true },
+                    ) {
+                        Memory.setFocus(screenKey, f.url)
+                        onEnter(Screen.Library(f.url, f.name))
+                    }
+                }
+            }
+            else -> PosterGrid(
+                movies = titles,
+                state = gridState,
+                screenKey = screenKey,
+                restoreUrl = restoreUrl,
+                focusFirst = true,
+                initialDone = initialDone,
+                onDone = { initialDone = true },
+                onOpen = onOpen,
+                modifier = Modifier.fillMaxSize(),
+                header = {
+                    if (folders.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(folders, key = { it.url }) { f ->
+                                    FocusButton(f.name) { onEnter(Screen.Library(f.url, f.name)) }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- search
+
+@Composable
+fun SearchScreen(onOpen: (Movie) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val n = Indexer.count
+    val results = remember(query, n) {
+        if (query.trim().length >= 2) Indexer.search(query) else Indexer.items.take(60)
+    }
+    val focus = remember { FocusRequester() }
+    val state = remember { Memory.grid("search") }
+    val restoreUrl = remember { Memory.takeRestore() }
+    var initialDone by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!Device.tv && restoreUrl == null) {
+            delay(250)
+            runCatching { focus.requestFocus() }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            placeholder = { Text("Search movies and series") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Pad, vertical = 8.dp)
+                .focusRequester(focus),
+        )
+        if (Indexer.running) {
+            Text(
+                Indexer.status.ifEmpty { "Building the search index..." },
+                color = Dim,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 4.dp),
+            )
+        } else if (Indexer.count == 0) {
+            Column(
+                Modifier.padding(horizontal = Pad, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Search needs a one-time scan of your servers' folders.",
+                    color = Dim,
+                    fontSize = 14.sp,
+                )
+                FocusButton("Build search index", primary = true) { Indexer.rebuild() }
+            }
+        } else if (query.trim().length >= 2 && results.isEmpty()) {
+            Text(
+                "No titles match \"" + query.trim() + "\".",
+                color = Dim,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 8.dp),
+            )
+        } else if (query.trim().length < 2) {
+            Text(
+                "Newest titles",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 4.dp),
+            )
+        }
+        PosterGrid(
+            movies = results,
+            state = state,
+            screenKey = "search",
+            restoreUrl = restoreUrl,
+            focusFirst = false,
+            initialDone = initialDone,
+            onDone = { initialDone = true },
+            onOpen = onOpen,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- my list
+
+@Composable
+fun MyListScreen(onOpen: (Movie) -> Unit) {
+    val movies = remember { Store.myList() }
+    val state = remember { Memory.grid("list") }
+    val restoreUrl = remember { Memory.takeRestore() }
+    var initialDone by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "My List",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = Pad, vertical = 8.dp),
+        )
+        if (movies.isEmpty()) {
+            Text(
+                "Nothing here yet. Open any movie or series and choose \"+ My List\".",
+                color = Dim,
+                modifier = Modifier.padding(horizontal = Pad),
+            )
+        } else {
+            PosterGrid(
+                movies = movies,
+                state = state,
+                screenKey = "list",
+                restoreUrl = restoreUrl,
+                focusFirst = true,
+                initialDone = initialDone,
+                onDone = { initialDone = true },
+                onOpen = onOpen,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- downloads on this device
+
+private fun localFiles(ctx: Context): List<File> =
+    ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+        ?.listFiles()
+        ?.filter { it.isFile && Names.isVideo(it.name) }
+        ?.sortedBy { it.name.lowercase() }
+        .orEmpty()
+
+private fun playLocal(ctx: Context, f: File) {
+    ctx.startActivity(
+        Intent(ctx, PlayerActivity::class.java)
+            .putStringArrayListExtra("urls", arrayListOf(Uri.fromFile(f).toString()))
+            .putStringArrayListExtra("names", arrayListOf(f.nameWithoutExtension))
+            .putExtra("start", 0)
+            .putExtra("key", "")
+    )
+}
+
+@Composable
+fun DownloadsScreen() {
+    val ctx = LocalContext.current
+    var files by remember { mutableStateOf(localFiles(ctx)) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .padding(horizontal = Pad, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Downloads", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Files saved with the Save button. They play without internet and are removed if you uninstall the app.",
+            color = Dim,
+            fontSize = 13.sp,
+        )
+        if (files.isEmpty()) {
+            Text("Nothing downloaded yet.", color = Dim)
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(files, key = { it.absolutePath }) { f ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FocusRow(
+                        f.name,
+                        modifier = Modifier.weight(1f),
+                        trailing = fmtSize(f.length()).ifEmpty { null },
+                    ) { playLocal(ctx, f) }
+                    FocusButton("Delete") {
+                        f.delete()
+                        files = localFiles(ctx)
+                    }
+                }
+            }
+        }
+    }
+}

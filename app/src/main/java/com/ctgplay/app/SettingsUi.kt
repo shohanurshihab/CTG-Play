@@ -1,0 +1,168 @@
+package com.ctgplay.app
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun SettingsScreen() {
+    var key by remember { mutableStateOf(Store.tmdbKeyOverride) }
+    var subs by remember { mutableStateOf(Store.subsDefault) }
+    var autoNext by remember { mutableStateOf(Store.autoNext) }
+    var sources by remember { mutableStateOf(Store.sources()) }
+    var roots by remember { mutableStateOf(Store.roots()) }
+    var newUrl by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf<String?>(null) }
+    val w = if (Device.tv) 0.6f else 1f
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Pad, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+
+        // ---- posters
+        Text("TMDB API key (v3), for posters, descriptions and cast", fontSize = 16.sp)
+        if (BuildConfig.TMDB_API_KEY.isNotBlank()) {
+            Text("A key is already built into this app. Leave the box empty to use it.", color = Dim, fontSize = 13.sp)
+        }
+        OutlinedTextField(
+            value = key,
+            onValueChange = {
+                key = it
+                Store.tmdbKeyOverride = it
+                MetaRepo.authFailed = false
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(w),
+        )
+
+        // ---- player
+        Text("Player", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        FocusButton("Subtitles on by default: " + (if (subs) "ON" else "OFF")) {
+            subs = !subs
+            Store.subsDefault = subs
+        }
+        FocusButton("Play next episode automatically: " + (if (autoNext) "ON" else "OFF")) {
+            autoNext = !autoNext
+            Store.autoNext = autoNext
+        }
+
+        // ---- servers
+        Text("Servers", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        sources.forEach { s ->
+            Row(
+                Modifier.fillMaxWidth(w),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.url, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FocusButton("Remove") {
+                    Store.removeSource(s.url)
+                    sources = Store.sources()
+                    note = "Server removed. Rebuild the search index to update search."
+                }
+            }
+        }
+        Text("Add a server (an nginx-style \"Index of /\" address)", color = Dim, fontSize = 13.sp)
+        OutlinedTextField(
+            value = newUrl,
+            onValueChange = { newUrl = it },
+            singleLine = true,
+            placeholder = { Text("https://example.com/files/") },
+            modifier = Modifier.fillMaxWidth(w),
+        )
+        FocusButton("Add server") {
+            var u = newUrl.trim()
+            if (u.startsWith("http://") || u.startsWith("https://")) {
+                if (!u.endsWith("/")) u += "/"
+                val name = Uri.parse(u).host ?: u
+                Store.addSource(Source(name, u))
+                sources = Store.sources()
+                newUrl = ""
+                note = "Server added. Rebuild the search index to include it."
+            } else {
+                note = "The address must start with http:// or https://"
+            }
+        }
+
+        // ---- search index
+        Text("Search index", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        val indexLine = when {
+            Indexer.running -> Indexer.status.ifEmpty { "Indexing..." }
+            Indexer.count > 0 -> "${Indexer.count} titles indexed. " + Indexer.status
+            else -> "Not built yet."
+        }
+        Text(indexLine, color = Dim, fontSize = 14.sp)
+        if (!Indexer.running) {
+            FocusButton("Rebuild search index") { Indexer.rebuild() }
+        }
+
+        // ---- data
+        Text("Data", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        FocusButton("Clear poster cache") {
+            Store.clearMeta()
+            MetaRepo.clearMem()
+            note = "Poster cache cleared."
+        }
+        FocusButton("Clear watch history") {
+            Store.clearHistory()
+            note = "Watch history cleared. Reopen Home to see it."
+        }
+        FocusButton("Reset servers and home rows to default") {
+            Store.resetSources()
+            Store.resetRoots()
+            sources = Store.sources()
+            roots = Store.roots()
+            note = "Reset. Reopen Home to see the rows."
+        }
+
+        val n = note
+        if (n != null) {
+            Text(n, color = Accent, fontSize = 14.sp)
+        }
+
+        Text("Home rows", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        if (roots.isEmpty()) {
+            Text("No rows. Open a folder in Library and choose \"Add to Home\".", color = Dim)
+        }
+        roots.forEach { r ->
+            Row(
+                Modifier.fillMaxWidth(w),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(r.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FocusButton("Remove") {
+                    Store.removeRoot(r.url)
+                    roots = Store.roots()
+                }
+            }
+        }
+    }
+}
