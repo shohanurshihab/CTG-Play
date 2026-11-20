@@ -70,6 +70,7 @@ private fun startPlay(ctx: Context, movie: Movie, f: Folder, index: Int) {
             .putStringArrayListExtra("names", ArrayList(f.videos.map { Names.baseName(it.name) }))
             .putExtra("subs", subsJson.toString())
             .putExtra("servers", serversJson.toString())
+            .putExtra("show", movie.title)
             .putExtra("start", index)
             .putExtra("key", movie.url)
     )

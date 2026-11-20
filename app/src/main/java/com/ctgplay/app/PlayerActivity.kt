@@ -2,19 +2,25 @@ package com.ctgplay.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.FrameLayout
@@ -26,7 +32,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -49,21 +55,47 @@ import kotlin.math.abs
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
+    companion object {
+        private const val REQUEST_SUBTITLE = 1001
+    }
+
     private data class ServerOption(val url: String, val label: String)
+    private data class SubtitleFile(val uri: Uri, val label: String, val mimeType: String)
+    private data class SubtitleTrack(val group: Tracks.Group, val index: Int, val label: String, val supported: Boolean)
 
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
+    private lateinit var rootView: FrameLayout
+    private lateinit var lockButton: TextView
+    private lateinit var titleOverlay: TextView
+    private lateinit var adjustmentPanel: LinearLayout
+    private lateinit var adjustmentLabel: TextView
+    private lateinit var adjustmentSlider: ProgressBar
     private var urls: List<String> = emptyList()
     private var names: List<String> = emptyList()
     private var subs: List<List<String>> = emptyList()
     private var start = 0
     private var key = ""
+    private var showName = ""
     private var lastId: String? = null
     private var toast: Toast? = null
     private var locked = false
     private var servers: List<ServerOption> = emptyList()
     private var serverIndex = 0
     private var serverButton: TextView? = null
+    private val uploadedSubs = mutableMapOf<String, SubtitleFile>()
+    private val handler = Handler(Looper.getMainLooper())
+    private val hideLockButton = Runnable { lockButton.animate().alpha(0f).setDuration(450).start() }
+    private val hideTitleOverlay = Runnable {
+        titleOverlay.animate().alpha(0f).setDuration(700).withEndAction {
+            titleOverlay.visibility = View.GONE
+        }.start()
+    }
+    private val hideAdjustmentPanel = Runnable {
+        adjustmentPanel.animate().alpha(0f).setDuration(300).withEndAction {
+            adjustmentPanel.visibility = View.GONE
+        }.start()
+    }
 
     // touch gestures
     private var swiped = false
@@ -72,37 +104,152 @@ class PlayerActivity : Activity() {
     private fun addPlayerControls() {
         val basic = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)
         val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
-        serverButton = addControl(basic, "Server") { showServerPicker() }
-        var lockButton: TextView? = null
-        lockButton = addControl(extra, "Lock") {
-            locked = !locked
-            lockButton?.text = if (locked) "Unlock" else "Lock"
-            hint(if (locked) "Player locked" else "Player unlocked")
-        }
-        addControl(extra, "CC") { showSubtitlePicker() }
-        addControl(extra, "External") { openExternal() }
-        addControl(extra, "Share") { shareVideo() }
-        addControl(extra, "Volume") { showVolumeControl() }
+        serverButton = addControl(basic, "Choose server", "⇄") { showServerPicker() }
+        addControl(extra, "Subtitles", "CC") { showSubtitlePicker() }
+        addControl(extra, "Open in external player", "↗") { openExternal() }
+        addControl(extra, "Share video", "⇧") { shareVideo() }
+        addControl(extra, "Volume", "♪") { showVolumeControl() }
     }
 
-    private fun addControl(parent: LinearLayout, label: String, action: () -> Unit): TextView =
+    private fun addControl(parent: LinearLayout, description: String, icon: String, action: () -> Unit): TextView =
         TextView(this).apply {
-            text = label
-            textSize = 12f
+            text = icon
+            textSize = 19f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            setPadding(10, 8, 10, 8)
+            contentDescription = description
+            setBackgroundResource(android.R.drawable.list_selector_background)
             setOnClickListener {
+                if (locked) return@setOnClickListener
                 view.showController()
                 action()
             }
-            parent.addView(
-                this,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT),
-            )
+            parent.addView(this, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
         }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun addOverlays() {
+        titleOverlay = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            maxLines = 3
+            setBackgroundColor(Color.argb(175, 0, 0, 0))
+            visibility = View.GONE
+            alpha = 0f
+        }
+        rootView.addView(
+            titleOverlay,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                setMargins(dp(18), dp(18), dp(18), 0)
+            },
+        )
+
+        adjustmentLabel = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.WHITE)
+        }
+        adjustmentSlider = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = false
+        }
+        adjustmentPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setBackgroundColor(Color.argb(190, 0, 0, 0))
+            visibility = View.GONE
+            alpha = 0f
+            addView(adjustmentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(adjustmentSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
+        }
+        rootView.addView(
+            adjustmentPanel,
+            FrameLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                setMargins(dp(12), 0, dp(12), dp(76))
+            },
+        )
+
+        lockButton = TextView(this).apply {
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundColor(Color.argb(190, 0, 0, 0))
+            isFocusable = true
+            isClickable = true
+            setOnClickListener {
+                locked = !locked
+                updateLockButton()
+                if (locked) view.hideController() else view.showController()
+                hint(if (locked) "Player locked" else "Player unlocked")
+                showLockButton()
+            }
+        }
+        rootView.addView(
+            lockButton,
+            FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(18), dp(18), 0)
+            },
+        )
+        updateLockButton()
+        showLockButton()
+    }
+
+    private fun updateLockButton() {
+        lockButton.text = if (locked) "🔒" else "🔓"
+        lockButton.contentDescription = if (locked) "Unlock player" else "Lock player"
+    }
+
+    private fun showLockButton() {
+        if (!::lockButton.isInitialized) return
+        handler.removeCallbacks(hideLockButton)
+        lockButton.animate().cancel()
+        lockButton.alpha = 1f
+        handler.postDelayed(hideLockButton, 2500)
+    }
+
+    private fun showTitle(index: Int) {
+        val filename = names.getOrNull(index).orEmpty()
+        if (filename.isBlank()) return
+        val episode = Regex(
+            "(?i)s(\\d{1,2})[ ._-]*e(\\d{1,3})|season\\s*(\\d+).*?episode\\s*(\\d+)|(\\d{1,2})x(\\d{1,3})",
+        ).find(filename)
+        val label = if (episode != null) {
+            val season = (1..3 step 2).firstNotNullOfOrNull { episode.groupValues[it].takeIf(String::isNotEmpty) }
+            val episodeNumber = (2..4 step 2).firstNotNullOfOrNull { episode.groupValues[it].takeIf(String::isNotEmpty) }
+                ?: episode.groupValues[6].takeIf(String::isNotEmpty)
+            val seasonNumber = season ?: episode.groupValues[5].takeIf(String::isNotEmpty)
+            listOfNotNull(
+                showName.ifBlank { filename.substring(0, episode.range.first).trim(' ', '.', '_', '-') }.ifBlank { filename },
+                if (seasonNumber != null && episodeNumber != null) "Season ${seasonNumber.toInt()}  •  Episode ${episodeNumber.toInt()}" else null,
+            ).joinToString("\n")
+        } else {
+            listOf(showName, filename.takeIf { !it.equals(showName, ignoreCase = true) })
+                .filter(String::isNotBlank)
+                .joinToString("\n")
+        }
+        handler.removeCallbacks(hideTitleOverlay)
+        titleOverlay.animate().cancel()
+        titleOverlay.text = label
+        titleOverlay.visibility = View.VISIBLE
+        titleOverlay.alpha = 1f
+        handler.postDelayed(hideTitleOverlay, 4500)
+    }
+
+    private fun showAdjustment(label: String, value: Int) {
+        handler.removeCallbacks(hideAdjustmentPanel)
+        adjustmentPanel.animate().cancel()
+        adjustmentLabel.text = "$label  $value%"
+        adjustmentSlider.progress = value.coerceIn(0, 100)
+        adjustmentPanel.visibility = View.VISIBLE
+        adjustmentPanel.alpha = 1f
+        handler.postDelayed(hideAdjustmentPanel, 1200)
+    }
 
     private fun showVolumeControl() {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -174,7 +321,8 @@ class PlayerActivity : Activity() {
                 subs = nextSubs
                 start = nextIndex
                 serverIndex = index
-                serverButton?.text = "Server: ${option.label}"
+                serverButton?.contentDescription = "Server: ${option.label}"
+                showTitle(nextIndex)
                 hint("Playing from ${option.label}")
             } catch (e: CancellationException) {
                 throw e
@@ -227,6 +375,7 @@ class PlayerActivity : Activity() {
         names = intent.getStringArrayListExtra("names") ?: arrayListOf()
         start = intent.getIntExtra("start", 0)
         key = intent.getStringExtra("key") ?: ""
+        showName = intent.getStringExtra("show").orEmpty()
         val serverJson = try {
             JSONArray(intent.getStringExtra("servers") ?: "[]")
         } catch (e: Exception) {
@@ -258,12 +407,13 @@ class PlayerActivity : Activity() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             controllerShowTimeoutMs = 4000
         }
-        val root = FrameLayout(this)
-        root.addView(view, FrameLayout.LayoutParams(
+        rootView = FrameLayout(this)
+        rootView.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
-        setContentView(root)
+        setContentView(rootView)
+        addOverlays()
         addPlayerControls()
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -292,6 +442,10 @@ class PlayerActivity : Activity() {
             }
         })
         view.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_DOWN) showLockButton()
+            if (locked) {
+                return@setOnTouchListener true
+            }
             if (ev.action == MotionEvent.ACTION_DOWN) volF = -1f
             gestures.onTouchEvent(ev)
             if (ev.action == MotionEvent.ACTION_UP && swiped) {
@@ -311,14 +465,14 @@ class PlayerActivity : Activity() {
             val cur = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
             lp.screenBrightness = (cur + delta).coerceIn(0.02f, 1f)
             window.attributes = lp
-            hint("Brightness " + (lp.screenBrightness * 100f).toInt() + "%")
+            showAdjustment("Brightness", (lp.screenBrightness * 100f).toInt())
         } else {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             if (volF < 0f) volF = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
             volF = (volF + delta * max).coerceIn(0f, max.toFloat())
             am.setStreamVolume(AudioManager.STREAM_MUSIC, volF.toInt(), 0)
-            hint("Volume " + (volF / max.toFloat() * 100f).toInt() + "%")
+            showAdjustment("Volume", (volF / max.toFloat() * 100f).toInt())
         }
     }
 
@@ -357,7 +511,7 @@ class PlayerActivity : Activity() {
                 }
                 lastId = mediaItem?.mediaId
                 val idx = player?.currentMediaItemIndex ?: 0
-                names.getOrNull(idx)?.let { if (it.isNotEmpty()) hint(it) }
+                showTitle(idx)
             }
         })
         p.prepare()
@@ -365,12 +519,14 @@ class PlayerActivity : Activity() {
 
         view.player = p
         player = p
-        serverButton?.text = servers.getOrNull(serverIndex)?.let { "Server: ${it.label}" } ?: "Server"
+        serverButton?.contentDescription = servers.getOrNull(serverIndex)?.let { "Server: ${it.label}" } ?: "Choose server"
+        showTitle(startIdx)
     }
 
     private fun buildMediaItems(itemUrls: List<String>, itemSubs: List<List<String>>): List<MediaItem> {
         val subsOn = Store.subsDefault
         return itemUrls.mapIndexed { i, u ->
+            val uploaded = uploadedSubs[u]
             val sl = itemSubs.getOrNull(i).orEmpty().mapIndexed { j, s ->
                 val mime = when (Names.ext(s.substringBefore('?'))) {
                     "vtt" -> MimeTypes.TEXT_VTT
@@ -380,7 +536,14 @@ class PlayerActivity : Activity() {
                 MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
                     .setMimeType(mime)
                     .setLabel(Uri.decode(s.substringAfterLast('/')))
-                    .setSelectionFlags(if (j == 0 && subsOn) C.SELECTION_FLAG_DEFAULT else 0)
+                    .setSelectionFlags(if (uploaded == null && j == 0 && subsOn) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }.toMutableList()
+            uploaded?.let {
+                sl += MediaItem.SubtitleConfiguration.Builder(it.uri)
+                    .setMimeType(it.mimeType)
+                    .setLabel(it.label)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                     .build()
             }
             MediaItem.Builder()
@@ -413,6 +576,13 @@ class PlayerActivity : Activity() {
         if (::view.isInitialized) view.player = null
         player?.release()
         player = null
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(hideLockButton)
+        handler.removeCallbacks(hideTitleOverlay)
+        handler.removeCallbacks(hideAdjustmentPanel)
+        super.onDestroy()
     }
 
     private fun showError(e: PlaybackException) {
@@ -449,46 +619,151 @@ class PlayerActivity : Activity() {
 
     private fun showSubtitlePicker() {
         val p = player ?: return
-        val idx = p.currentMediaItemIndex
-        val labels = mutableListOf("Off")
-        labels += subs.getOrNull(idx).orEmpty().map { s ->
-            Uri.decode(s.substringAfterLast('/').substringBefore('?'))
-        }
-        if (labels.size == 1) {
-            Toast.makeText(this, "No subtitles for this file", Toast.LENGTH_SHORT).show()
+        val tracks = p.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group ->
+                (0 until group.length).map { trackIndex ->
+                    val format = group.getTrackFormat(trackIndex)
+                    val label = listOfNotNull(
+                        format.label?.takeIf(String::isNotBlank),
+                        format.language?.takeIf { it.isNotBlank() && it != "und" },
+                        format.id?.takeIf(String::isNotBlank),
+                    ).firstOrNull() ?: "Subtitle track"
+                    SubtitleTrack(
+                        group,
+                        trackIndex,
+                        label + if (group.isTrackSelected(trackIndex)) " ✓" else "",
+                        group.isTrackSupported(trackIndex),
+                    )
+                }
+            }
+        val labels = listOf("Off") + tracks.map {
+            it.label + if (it.supported) "" else " (not supported)"
+        } + listOf("Search OpenSubtitles", "Load subtitle file")
+        val searchIndex = 1 + tracks.size
+        AlertDialog.Builder(this)
+            .setTitle("Subtitles and captions")
+            .setItems(labels.toTypedArray()) { _, selection ->
+                when {
+                    selection == 0 -> disableSubtitles(p)
+                    selection < searchIndex -> selectSubtitleTrack(p, tracks[selection - 1])
+                    selection == searchIndex -> searchOpenSubtitles()
+                    else -> pickSubtitleFile()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+            .also { dialog ->
+                dialog.setOnDismissListener { if (!locked) view.showController() }
+                dialog.show()
+            }
+    }
+
+    private fun disableSubtitles(p: ExoPlayer) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        hint("Subtitles off")
+    }
+
+    private fun selectSubtitleTrack(p: ExoPlayer, track: SubtitleTrack) {
+        if (!track.supported) {
+            hint("This caption format is not supported by the built-in player")
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Subtitles")
-            .setItems(labels.toTypedArray()) { _, i ->
-                val textTracks = p.currentTracks.groups.filter { group ->
-                    group.type == C.TRACK_TYPE_TEXT
-                }
-                val trackIndex = i - 1
-                val builder = TrackSelectionParameters.Builder(this)
-                if (i == 0) {
-                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                } else {
-                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    if (trackIndex >= 0) {
-                        var remaining = trackIndex
-                        for (group in textTracks) {
-                            for (j in 0 until group.length) {
-                                if (remaining == 0) {
-                                    builder.addOverride(
-                                        TrackSelectionOverride(group.mediaTrackGroup, listOf(j))
-                                    )
-                                    break
-                                }
-                                remaining--
-                            }
-                        }
-                    }
-                }
-                p.trackSelectionParameters = builder.build()
-                hint(if (i == 0) "Subtitles off" else labels[i])
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .addOverride(TrackSelectionOverride(track.group.mediaTrackGroup, listOf(track.index)))
+            .build()
+        hint(track.label.removeSuffix(" ✓"))
+    }
+
+    private fun searchOpenSubtitles() {
+        val title = names.getOrNull(player?.currentMediaItemIndex ?: start)
+            ?.takeIf(String::isNotBlank) ?: showName
+        val url = Uri.parse("https://www.opensubtitles.com/en/search/subs")
+            .buildUpon()
+            .appendQueryParameter("query", title)
+            .build()
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Could not open OpenSubtitles", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun pickSubtitleFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/x-subrip",
+                "text/vtt",
+                "text/x-ssa",
+                "application/octet-stream",
+            ))
+        }
+        try {
+            startActivityForResult(intent, REQUEST_SUBTITLE)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No file picker is available", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SUBTITLE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val label = subtitleFileName(uri)
+        val mime = when (Names.ext(label)) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            else -> null
+        }
+        if (mime == null) {
+            hint("Choose an SRT, VTT, ASS, or SSA subtitle file")
+            return
+        }
+        val url = urls.getOrNull(player?.currentMediaItemIndex ?: start) ?: return
+        var permissionPersisted = true
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            permissionPersisted = false
+        } catch (e: IllegalArgumentException) {
+            permissionPersisted = false
+        }
+        uploadedSubs[url] = SubtitleFile(uri, label, mime)
+        reloadPlaylistWithUploadedSubtitle()
+        hint(if (permissionPersisted) "Loaded subtitle: $label" else "Loaded for this playback: $label")
+    }
+
+    private fun subtitleFileName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0) cursor.getString(nameIndex)?.takeIf(String::isNotBlank)?.let { return it }
             }
-            .show()
+        }
+        return Uri.decode(uri.lastPathSegment.orEmpty().substringAfterLast('/')).ifBlank { "subtitle.srt" }
+    }
+
+    private fun reloadPlaylistWithUploadedSubtitle() {
+        val p = player ?: return
+        val currentIndex = p.currentMediaItemIndex
+        val position = p.currentPosition
+        val shouldPlay = p.playWhenReady
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        p.setMediaItems(buildMediaItems(urls, subs), currentIndex, position)
+        p.prepare()
+        p.playWhenReady = shouldPlay
     }
 
     private fun hint(text: String) {
@@ -498,9 +773,30 @@ class PlayerActivity : Activity() {
 
     /** With the controls hidden, left/right on the remote seek 10 seconds. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (locked && event.action == KeyEvent.ACTION_DOWN && !view.isControllerFullyVisible &&
-            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-        ) return true
+        if (locked) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                showLockButton()
+                if ((event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) &&
+                    lockButton.hasFocus()
+                ) {
+                    lockButton.performClick()
+                } else {
+                    lockButton.requestFocus()
+                }
+            }
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) showLockButton()
+        if (event.action == KeyEvent.ACTION_DOWN && !view.isControllerFullyVisible &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
+        ) {
+            if (lockButton.hasFocus()) {
+                lockButton.performClick()
+            } else {
+                lockButton.requestFocus()
+            }
+            return true
+        }
         val p = player
         if (p != null && !view.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
