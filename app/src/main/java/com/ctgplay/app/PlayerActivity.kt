@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -75,11 +76,14 @@ class PlayerActivity : Activity() {
             }
 
         bar.addView(button("CC") { showSubtitlePicker() })
-        bar.addView(button(if (locked) "Unlock" else "Lock") {
+        var lockButton: Button? = null
+        lockButton = button(if (locked) "Unlock" else "Lock") {
             locked = !locked
+            lockButton?.text = if (locked) "Unlock" else "Lock"
             view.useController = !locked
             hint(if (locked) "Player locked" else "Player unlocked")
-        })
+        }
+        bar.addView(lockButton)
         bar.addView(button("External") { openExternal() })
         bar.addView(button("Share") { shareVideo() })
         volumeRow = LinearLayout(this).apply {
@@ -93,8 +97,6 @@ class PlayerActivity : Activity() {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val slider = SeekBar(this@PlayerActivity).apply {
-                max = max
-                progress = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s: SeekBar, value: Int, fromUser: Boolean) {
                         if (fromUser) am.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0)
@@ -103,6 +105,8 @@ class PlayerActivity : Activity() {
                     override fun onStopTrackingTouch(s: SeekBar) {}
                 })
             }
+            slider.max = max
+            slider.progress = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             addView(slider, LinearLayout.LayoutParams(500, ViewGroup.LayoutParams.WRAP_CONTENT))
             visibility = View.GONE
         }
@@ -156,7 +160,7 @@ class PlayerActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         setContentView(root)
         addPlayerOverlay()
