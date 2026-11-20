@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0c10">
+  <title>CTG Play</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" id="homeBtn" aria-label="Home">CTG Play</button>
+    <label class="searchBox" aria-label="Search all servers">
+      <span>Search</span>
+      <input id="searchInput" type="search" placeholder="Search movies and series..." autocomplete="off">
+    </label>
+    <button class="iconButton" id="settingsBtn" title="Settings">Settings</button>
+  </header>
+
+  <main>
+    <section class="statusBar">
+      <span id="statusText">Preparing library...</span>
+      <button id="rebuildBtn" class="secondaryButton">Rebuild library</button>
+    </section>
+    <section id="cardGrid" class="cardGrid" aria-live="polite"></section>
+  </main>
+
+  <dialog id="detailDialog" class="dialog">
+    <button class="closeButton" id="detailClose" aria-label="Close">&times;</button>
+    <div class="detailHero">
+      <img id="detailPoster" alt="">
+      <div class="detailCopy">
+        <p class="eyebrow" id="detailMeta"></p>
+        <h2 id="detailTitle"></h2>
+        <p id="detailOverview"></p>
+        <div class="detailActions">
+          <button id="playBtn" class="primaryButton">Play</button>
+          <button id="listBtn" class="secondaryButton">+ My List</button>
+          <button id="watchedBtn" class="secondaryButton">Mark watched</button>
+          <button id="shareBtn" class="secondaryButton">Share</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="playDialog" class="dialog playerDialog">
+    <button class="closeButton" id="playClose" aria-label="Close">&times;</button>
+    <h2>Play</h2>
+    <div id="serverChoices" class="choiceGrid"></div>
+  </dialog>
+
+  <dialog id="settingsDialog" class="dialog">
+    <button class="closeButton" id="settingsClose" aria-label="Close">&times;</button>
+    <h2>Settings</h2>
+    <label class="field">
+      <span>TMDB API key</span>
+      <input id="tmdbKey" type="password" placeholder="Optional">
+    </label>
+    <div class="serverSettings">
+      <h3>Servers</h3>
+      <div id="serverSettingsList"></div>
+      <div class="fieldRow">
+        <input id="serverName" type="text" placeholder="Server name">
+        <input id="serverUrl" type="url" placeholder="https://example.com/files/">
+        <button id="addServerBtn" class="secondaryButton">Add</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="videoDialog" class="dialog videoDialog">
+    <button class="closeButton" id="videoClose" aria-label="Close">&times;</button>
+    <video id="videoPlayer" controls playsinline autoplay></video>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

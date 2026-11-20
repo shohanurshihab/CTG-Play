@@ -1,0 +1,184 @@
+:root {
+  color-scheme: dark;
+  --bg: #0a0c10;
+  --panel: #171b24;
+  --panel-hi: #252b37;
+  --text: #f7f8fa;
+  --muted: #aab1bf;
+  --accent: #f2b33d;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(circle at 70% -20%, #222938 0, var(--bg) 38%);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: auto minmax(220px, 620px) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 24px;
+  background: rgba(10, 12, 16, .92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #242936;
+}
+
+.brand {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 12px;
+  background: var(--panel);
+  border: 1px solid #303746;
+  border-radius: 8px;
+}
+
+.searchBox span { color: var(--muted); }
+.searchBox input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.iconButton, .secondaryButton, .primaryButton {
+  min-height: 38px;
+  border: 1px solid #303746;
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 8px 14px;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.primaryButton { border: 0; background: var(--accent); color: #111; }
+.secondaryButton:hover, .iconButton:hover { border-color: var(--accent); }
+
+main { max-width: 1500px; margin: 0 auto; padding: 16px 24px 40px; }
+.statusBar { display: flex; align-items: center; justify-content: space-between; color: var(--muted); margin-bottom: 14px; }
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 170px));
+  gap: 16px;
+  justify-content: center;
+}
+
+.posterCard {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #2b3140;
+  border-radius: 10px;
+  background: var(--panel);
+  cursor: pointer;
+  transition: transform .16s, border-color .16s;
+}
+
+.posterCard:hover, .posterCard:focus-visible {
+  transform: translateY(-4px);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.poster {
+  height: 220px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #263149, #11141b);
+  text-align: center;
+  padding: 10px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.poster img { width: 100%; height: 100%; object-fit: cover; }
+.cardCopy { padding: 9px 10px 10px; }
+.cardCopy strong { display: block; min-height: 42px; }
+.cardCopy small { color: var(--muted); }
+
+.dialog {
+  width: min(920px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  border: 1px solid #343b49;
+  border-radius: 12px;
+  background: #11151c;
+  color: var(--text);
+  padding: 20px;
+}
+
+.dialog::backdrop { background: rgba(0,0,0,.72); }
+.closeButton {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: #29303d;
+  color: white;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.detailHero { display: grid; grid-template-columns: 220px 1fr; gap: 22px; }
+.detailHero img { width: 220px; height: 330px; object-fit: cover; border-radius: 9px; background: var(--panel-hi); }
+.detailCopy h2 { margin: 4px 0 10px; font-size: 30px; }
+.eyebrow { color: var(--accent); margin: 0; }
+.detailActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.choiceGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+.serverChoice { border: 1px solid #303746; border-radius: 9px; padding: 12px; background: var(--panel); }
+.serverChoice h3 { margin: 0 0 8px; }
+.serverChoice .choiceActions { display: flex; flex-wrap: wrap; gap: 7px; }
+.field { display: grid; gap: 6px; margin: 12px 0; }
+.field input, .fieldRow input {
+  min-height: 40px;
+  border: 1px solid #303746;
+  border-radius: 7px;
+  background: #171b24;
+  color: white;
+  padding: 8px 10px;
+}
+.fieldRow { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
+.serverSettings { margin-top: 18px; }
+.serverSettingRow { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #262c37; }
+.videoDialog { width: min(1100px, calc(100vw - 24px)); padding: 8px; background: black; }
+.videoDialog video { width: 100%; max-height: calc(100vh - 70px); background: black; }
+
+@media (max-width: 700px) {
+  .topbar { grid-template-columns: 1fr auto; padding: 8px 12px; }
+  .brand { font-size: 18px; }
+  .searchBox { grid-row: 2; grid-column: 1 / -1; }
+  main { padding: 12px 10px 30px; }
+  .cardGrid { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 10px; }
+  .poster { height: 190px; }
+  .detailHero { grid-template-columns: 110px 1fr; gap: 12px; }
+  .detailHero img { width: 110px; height: 165px; }
+  .detailCopy h2 { font-size: 20px; }
+  .fieldRow { grid-template-columns: 1fr; }
+}
