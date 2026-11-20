@@ -1,9 +1,0 @@
-{
-  "name": "CTG Play",
-  "short_name": "CTG Play",
-  "start_url": "./",
-  "display": "standalone",
-  "background_color": "#0a0c10",
-  "theme_color": "#0a0c10",
-  "icons": []
-}

@@ -1,78 +1,276 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0c10">
-  <title>CTG Play</title>
-  <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0c10">
+<title>CTG Play</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0c10;--panel:#171b24;--panel2:#252b37;--text:#f7f8fa;--muted:#aab1bf;--accent:#f2b33d}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 70% -20%,#222938 0,var(--bg) 38%);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:auto minmax(220px,620px) auto;gap:12px;align-items:center;padding:12px 24px;background:#0a0cf0; background:rgba(10,12,16,.94);border-bottom:1px solid #242936}
+.brand{border:0;background:transparent;color:var(--accent);font-size:22px;font-weight:800;cursor:pointer}.search{display:flex;align-items:center;gap:8px;min-height:42px;padding:0 12px;background:var(--panel);border:1px solid #303746;border-radius:8px}.search span{color:var(--muted)}.search input{flex:1;border:0;outline:0;background:transparent;color:white;font-size:16px}
+button{min-height:38px;border:1px solid #303746;border-radius:7px;background:var(--panel);color:white;padding:8px 14px;cursor:pointer;font-weight:650}button:hover{border-color:var(--accent)}.primary{border:0;background:var(--accent);color:#111}.status{display:flex;align-items:center;justify-content:space-between;color:var(--muted);margin-bottom:14px}
+main{max-width:1500px;margin:auto;padding:16px 24px 40px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,170px));gap:16px;justify-content:center}.card{overflow:hidden;border:1px solid #2b3140;border-radius:10px;background:var(--panel);cursor:pointer;transition:.16s}.card:hover,.card:focus{transform:translateY(-4px);border-color:var(--accent);outline:0}.poster{height:220px;display:grid;place-items:center;text-align:center;padding:12px;background:linear-gradient(135deg,#263149,#11141b);font-size:17px;font-weight:800}.poster img{width:100%;height:100%;object-fit:cover}.copy{padding:9px 10px 10px}.copy strong{display:block;height:42px;overflow:hidden}.copy small{color:var(--muted)}
+dialog{width:min(920px,calc(100vw - 32px));max-height:calc(100vh - 32px);border:1px solid #343b49;border-radius:12px;background:#11151c;color:white;padding:20px}dialog::backdrop{background:rgba(0,0,0,.72)}.close{position:absolute;top:10px;right:12px;width:38px;height:38px;border:0;border-radius:50%;background:#29303d;font-size:24px}.hero{display:grid;grid-template-columns:220px 1fr;gap:22px}.hero>img{width:220px;height:330px;object-fit:cover;border-radius:9px;background:var(--panel2)}.hero h2{margin:4px 0 10px;font-size:30px}.meta{color:var(--accent)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.choice{border:1px solid #303746;border-radius:9px;padding:12px;background:var(--panel)}.choice h3{margin:0 0 8px}.choiceActions{display:flex;flex-wrap:wrap;gap:7px}.field{display:grid;gap:6px;margin:12px 0}.field input,.fieldRow input{min-height:40px;border:1px solid #303746;border-radius:7px;background:var(--panel);color:white;padding:8px 10px}.fieldRow{display:grid;grid-template-columns:1fr 2fr auto;gap:8px}.serverRow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #262c37}.videoDialog{width:min(1100px,calc(100vw - 24px));padding:8px;background:black}.videoDialog video{width:100%;max-height:calc(100vh - 70px);background:black}
+@media(max-width:700px){header{grid-template-columns:1fr auto;padding:8px 12px}.brand{font-size:18px}.search{grid-row:2;grid-column:1/-1}main{padding:12px 10px 30px}.grid{grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:10px}.poster{height:190px}.hero{grid-template-columns:110px 1fr;gap:12px}.hero>img{width:110px;height:165px}.hero h2{font-size:20px}.fieldRow{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
-  <header class="topbar">
-    <button class="brand" id="homeBtn" aria-label="Home">CTG Play</button>
-    <label class="searchBox" aria-label="Search all servers">
-      <span>Search</span>
-      <input id="searchInput" type="search" placeholder="Search movies and series..." autocomplete="off">
-    </label>
-    <button class="iconButton" id="settingsBtn" title="Settings">Settings</button>
-  </header>
+<header>
+  <button class="brand" id="home">CTG Play</button>
+  <label class="search"><span>Search</span><input id="search" type="search" placeholder="Search movies and series..." autocomplete="off"></label>
+  <button id="settings">Settings</button>
+</header>
+<main>
+  <div class="status"><span id="status">Loading saved library...</span><button id="rebuild">Rebuild library</button></div>
+  <section id="grid" class="grid"></section>
+</main>
+<dialog id="detail"><button class="close" id="detailClose">&times;</button><div class="hero"><img id="detailPoster" alt=""><div><p class="meta" id="detailMeta"></p><h2 id="detailTitle"></h2><p id="detailOverview"></p><div class="actions"><button class="primary" id="play">Play</button><button id="myList">+ My List</button><button id="watched">Mark watched</button><button id="share">Share</button></div></div></div></dialog>
+<dialog id="playDialog"><button class="close" id="playClose">&times;</button><h2>Choose server and player</h2><div id="choices" class="choices"></div></dialog>
+<dialog id="settingsDialog"><button class="close" id="settingsClose">&times;</button><h2>Settings</h2><label class="field"><span>TMDB API key</span><input id="tmdbKey" type="password"></label><h3>Servers</h3><div id="serverList"></div><div class="fieldRow"><input id="serverName" placeholder="Server name"><input id="serverUrl" placeholder="https://example.com/files/"><button id="addServer">Add</button></div></dialog>
+<dialog class="videoDialog" id="videoDialog"><button class="close" id="videoClose">&times;</button><video id="player" controls playsinline autoplay></video></dialog>
+<script>
+"use strict";
+const DEFAULT_SERVERS=[
+ {name:"CTG Hall",url:"https://ctghall.com/Data/"},
+ {name:"CTG Fun",url:"https://media.ctgfun.com/"}
+];
+const EXCLUDE=new Set(["games","softwares","software","apps","android","ebooks","books","music","songs","pictures","wallpapers"]);
+const SUBDIRS=new Set(["subs","sub","subtitles","subtitle"]);
+const VIDEO=new Set(["mkv","mp4","avi","m4v","mov","webm","ts","wmv","mpg","mpeg"]);
+const SUBS=new Set(["srt","vtt","ass","ssa"]);
+const YEAR=/(?<!\d)((?:19[2-9]|20[0-3])\d)(?!\d)/;
+const QUALITY=/(2160p|1080p|720p|480p|4k|web-?rip|web-?dl|blu-?ray|brrip|bdrip|hdrip|hdtv|dvdrip|x264|x265|h264|hevc|aac)/i;
+const TMDB=/tmdb-?(\d+)/i;
+const $=id=>document.getElementById(id);
+const get=(key,fallback)=>{try{const v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v)}catch{return fallback}};
+const set=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
+const state={servers:get("servers",DEFAULT_SERVERS),myList:get("myList",[]),watched:get("watched",[]),tmdbKey:get("tmdbKey",""),index:new Map(),selected:null,building:false};
 
-  <main>
-    <section class="statusBar">
-      <span id="statusText">Preparing library...</span>
-      <button id="rebuildBtn" class="secondaryButton">Rebuild library</button>
-    </section>
-    <section id="cardGrid" class="cardGrid" aria-live="polite"></section>
-  </main>
+function norm(s){return (s||"").toLowerCase().replace(/[^a-z0-9]/g,"")}
+function extOld(name){return name.includes(".")?name.slice(name.lastIndexOf(".")+1).toLowerCase(): ""}
+function isHidden(name){return name.startsWith("_")||name.startsWith(".")}
+function isVideo(name){return VIDEO.has(extOld(name))}
+function isSub(name){return SUBS.has(extOld(name))}
+function isSubDir(name){return SUBDIRS.has(name.toLowerCase())}
+function isTvPath(url){const u=url.toLowerCase();return u.includes("/tv-series/")||u.includes("/tv%20series/")||u.includes("/tv-shows/")||u.includes("/tv%20shows/")||u.includes("/series/")}
+function baseName(name){const i=name.lastIndexOf(".");return i<0?name:name.slice(0,i)}
+function natKey(s){return s.toLowerCase().replace(/\d+/g,m=>m.padStart(8,"0"))}
+function parseTitle(raw,isDir){
+ const tmdbId=(raw.match(TMDB)||[])[1]||null;
+ let s=isDir?raw:baseName(isVideo(raw)?raw:raw);
+ const cleaned=s.replace(/[._]/g," ").replace(/([0-9])([A-Za-z])/g,"$1 $2");
+ const matches=cleaned.match(YEAR);
+ const yearIndex=matches&&matches.index>0?matches.index:-1;
+ const year=yearIndex>=0?matches[1]:null;
+ const quality=cleaned.match(QUALITY);
+ const cut=yearIndex>=0?yearIndex:(quality?.index??cleaned.length);
+ let title=cleaned.slice(0,cut).replace(/\[[^\]]*\]/g," ").replace(/[()[\]]/g," ").replace(/\s+/g," ").trim().replace(/^-+|-+$/g,"").trim();
+ if(!title)title=raw;
+ return{title,year,tmdbId,tv:isTvPath(raw)};
+}
+function looksLikeTitle(raw){if(TMDB.test(raw))return true;const m=raw.replace(/[._]/g," ").match(YEAR);return !!m&&m.index>0}
+function escapeHtml(v){const d=document.createElement("div");d.textContent=v==null?"":String(v);return d.innerHTML}
 
-  <dialog id="detailDialog" class="dialog">
-    <button class="closeButton" id="detailClose" aria-label="Close">&times;</button>
-    <div class="detailHero">
-      <img id="detailPoster" alt="">
-      <div class="detailCopy">
-        <p class="eyebrow" id="detailMeta"></p>
-        <h2 id="detailTitle"></h2>
-        <p id="detailOverview"></p>
-        <div class="detailActions">
-          <button id="playBtn" class="primaryButton">Play</button>
-          <button id="listBtn" class="secondaryButton">+ My List</button>
-          <button id="watchedBtn" class="secondaryButton">Mark watched</button>
-          <button id="shareBtn" class="secondaryButton">Share</button>
-        </div>
-      </div>
-    </div>
-  </dialog>
+const directoryCache=new Map();
+async function fetchDirectory(url){
+ if(directoryCache.has(url))return directoryCache.get(url);
+ const u=url.endsWith("/")?url:url+"/";
+ const response=await fetch(u,{headers:{Accept:"text/html"}});
+ if(!response.ok)throw new Error(`HTTP ${response.status}`);
+ const html=await response.text();
+ const doc=new DOMParser().parseFromString(html,"text/html");
+ const entries=[];
+ for(const a of doc.querySelectorAll("a[href]")){
+  const href=a.getAttribute("href")||"";
+  if(!href||href.startsWith("?")||href.startsWith("#")||href==="./"||href===".."||href.startsWith("../"))continue;
+  const absolute=new URL(href,u).href;
+  if(absolute===u||!absolute.startsWith(u))continue;
+  const path=href.split("?")[0];
+  const isDir=path.endsWith("/");
+  const name=decodeURIComponent(path.replace(/\/$/,"").split("/").pop()||"");
+  if(name)entries.push({name,url:absolute,isDir,size:0});
+ }
+ directoryCache.set(u,entries);
+ return entries;
+}
 
-  <dialog id="playDialog" class="dialog playerDialog">
-    <button class="closeButton" id="playClose" aria-label="Close">&times;</button>
-    <h2>Play</h2>
-    <div id="serverChoices" class="choiceGrid"></div>
-  </dialog>
+function merge(found,movie){
+ const key=`${norm(movie.title)}|${movie.year||""}|${movie.tv}`;
+ const old=found.get(key);
+ if(!old){found.set(key,movie);return}
+ const urls=[...(old.serverUrls||[]),...(movie.serverUrls||[])].filter((v,i,a)=>a.indexOf(v)==i);
+ found.set(key,{...old,serverUrls:urls,url:old.url||urls[0]});
+}
 
-  <dialog id="settingsDialog" class="dialog">
-    <button class="closeButton" id="settingsClose" aria-label="Close">&times;</button>
-    <h2>Settings</h2>
-    <label class="field">
-      <span>TMDB API key</span>
-      <input id="tmdbKey" type="password" placeholder="Optional">
-    </label>
-    <div class="serverSettings">
-      <h3>Servers</h3>
-      <div id="serverSettingsList"></div>
-      <div class="fieldRow">
-        <input id="serverName" type="text" placeholder="Server name">
-        <input id="serverUrl" type="url" placeholder="https://example.com/files/">
-        <button id="addServerBtn" class="secondaryButton">Add</button>
-      </div>
-    </div>
-  </dialog>
+async function rebuild(){
+ if(state.building)return;
+ state.building=true;
+ $("rebuild").disabled=true;
+ $("status").textContent="Starting Android-style scan...";
+ const found=new Map();
+ const visited=new Set();
+ let pages=0;
+ const queue=state.servers.map(s=>({url:s.url,depth:0,self:null}));
 
-  <dialog id="videoDialog" class="dialog videoDialog">
-    <button class="closeButton" id="videoClose" aria-label="Close">&times;</button>
-    <video id="videoPlayer" controls playsinline autoplay></video>
-  </dialog>
+ async function visit(task){
+  if(found.size>=40000||visited.has(task.url))return;
+  visited.add(task.url);
+  let entries;
+  try{entries=await fetchDirectory(task.url)}catch{return}
+  pages++;
+  if(pages%5===0||pages===1)$("status").textContent=`Indexing... ${pages} folders, ${found.size} titles`;
+  const hasVideo=entries.some(e=>!e.isDir&&isVideo(e.name));
+  if(hasVideo&&task.self){
+   const p=parseTitle(task.self.name,true);
+   merge(found,{title:p.title,year:p.year,tmdbId:p.tmdbId,tv:isTvPath(task.self.url),url:task.self.url,isFolder:true,rawName:task.self.name,serverUrls:[task.self.url],modified:0});
+   return;
+  }
+  for(const d of entries){
+   if(found.size>=40000)break;
+   if(isHidden(d.name)||isSubDir(d.name))continue;
+   if(!d.isDir){
+    if(isVideo(d.name)){
+     const p=parseTitle(d.name,false);
+     merge(found,{title:p.title,year:p.year,tmdbId:p.tmdbId,tv:isTvPath(d.url),url:d.url,isFolder:false,rawName:d.name,serverUrls:[d.url],modified:0});
+    }
+   }else if(EXCLUDE.has(d.name.toLowerCase())){
+    continue;
+   }else if(looksLikeTitle(d.name)){
+    const p=parseTitle(d.name,true);
+    merge(found,{title:p.title,year:p.year,tmdbId:p.tmdbId,tv:isTvPath(d.url),url:d.url,isFolder:true,rawName:d.name,serverUrls:[d.url],modified:0});
+   }else if(task.depth<6){
+    queue.push({url:d.url,depth:task.depth+1,self:d});
+   }
+  }
+ }
 
-  <script src="app.js"></script>
+ async function worker(){
+  while(queue.length){
+   const task=queue.shift();
+   await visit(task);
+  }
+ }
+ await Promise.all(Array.from({length:6},worker));
+ const list=[...found.values()].sort((a,b)=>a.title.localeCompare(b.title));
+ state.index=new Map(list.map(m=>[`${norm(m.title)}|${m.year||""}|${m.tv}`,m]));
+ set("ctgIndex",list);
+ set("ctgIndexServers",state.servers.map(s=>s.url).join("|"));
+ state.building=false;$("rebuild").disabled=false;$("status").textContent=`${list.length} titles indexed`;
+ render();
+}
+
+function loadSavedIndex(){
+ const saved=get("ctgIndex",null);
+ const savedServers=get("ctgIndexServers","");
+ const current=state.servers.map(s=>s.url).join("|");
+ if(saved&&savedServers===current){
+  state.index=new Map(saved.map(m=>[`${norm(m.title)}|${m.year||""}|${m.tv}`,m]));
+  $("status").textContent=`${saved.length} titles indexed`;
+  render();return true;
+ }
+ return false;
+}
+
+async function openFolder(url){
+ try{
+  const entries=await fetchDirectory(url);
+  const videos=entries.filter(e=>!e.isDir&&isVideo(e.name)).sort((a,b)=>natKey(a.name).localeCompare(natKey(b.name)));
+  const subs=[];for(const e of entries.filter(e=>!e.isDir&&isSub(e.name)))subs.push(e);
+  for(const d of entries.filter(e=>e.isDir&&isSubDir(e.name))){
+   try{const subEntries=await fetchDirectory(d.url);for(const s of subEntries.filter(e=>!e.isDir&&isSub(e.name)))subs.push(s)}catch{}
+  }
+  return{videos,subs};
+ }catch{return{videos:[],subs:[]}}
+}
+
+function render(){
+ const q=norm($("search").value);
+ const list=[...state.index.values()].filter(m=>!q||norm(m.title).includes(q)).sort((a,b)=>a.title.localeCompare(b.title));
+ const grid=$("grid");grid.replaceChildren();
+ if(!list.length){const p=document.createElement("p");p.textContent=state.index.size?"No titles match your search.":"No titles indexed yet.";p.style.gridColumn="1/-1";p.style.color="var(--muted)";grid.append(p);return}
+ for(const m of list.slice(0,300)){
+  const card=document.createElement("article");card.className="card";card.tabIndex=0;
+  card.innerHTML=`<div class="poster"><span>${escapeHtml(m.title)}</span></div><div class="copy"><strong>${escapeHtml(m.title)}</strong><small>${m.year?escapeHtml(m.year)+" · ":""}${m.serverUrls.length} server${m.serverUrls.length===1?"":"s"}${isWatched(m)?" · Watched":""}</small></div>`;
+  card.onclick=()=>openDetail(m);card.onkeydown=e=>{if(e.key==="Enter")openDetail(m)};grid.append(card);loadPoster(m,card);
+ }
+}
+
+async function loadPoster(movie,card){
+ const key=$("tmdbKey").value.trim()||state.tmdbKey;if(!key)return;
+ try{
+  const kind=movie.tv?"tv":"movie";
+  const params=new URLSearchParams({api_key:key,query:movie.title,include_adult:"false"});
+  if(movie.year)params.set(kind==="tv"?"first_air_date_year":"year",movie.year);
+  const r=await fetch(`https://api.themoviedb.org/3/search/${kind}?${params}`);
+  if(!r.ok)return;const d=await r.json();if(!d.results?.length)return;
+  const item=d.results[0];if(!item.poster_path)return;
+  const poster=card.querySelector(".poster");poster.replaceChildren();
+  const img=document.createElement("img");img.src=`https://image.tmdb.org/t/p/w342${item.poster_path}`;img.alt=movie.title;poster.append(img);
+ }catch{}
+}
+
+async function openDetail(m){
+ state.selected=m;$("detailTitle").textContent=m.title+(m.year?` (${m.year})`:"");
+ $("detailMeta").textContent=`${m.year?m.year+" · ":""}${m.serverUrls.length} server${m.serverUrls.length===1?"":"s"}`;
+ $("detailOverview").textContent="";$("detailPoster").removeAttribute("src");$("detailPoster").alt=m.title;
+ $("myList").textContent=state.myList.some(x=>x.url===m.url)?"Remove from My List":"+ My List";
+ $("watched").textContent=isWatched(m)?"Remove watched":"Mark watched";$("detail").showModal();
+ await loadDetailMeta(m);
+}
+async function loadDetailMeta(m){
+ const key=state.tmdbKey;if(!key)return;
+ try{const kind=m.tv?"tv":"movie";const p=new URLSearchParams({api_key:key,query:m.title,include_adult:"false"});if(m.year)p.set(kind==="tv"?"first_air_date_year":"year",m.year);const r=await fetch(`https://api.themoviedb.org/3/search/${kind}?${p}`);if(!r.ok)return;const d=await r.json();if(!d.results?.length)return;const x=d.results[0];$("detailOverview").textContent=x.overview||"";if(x.poster_path)$("detailPoster").src=`https://image.tmdb.org/t/p/w342${x.poster_path}`}catch{}
+}
+function isWatched(m){return m.serverUrls.some(u=>state.watched.includes(u))}
+
+async function showPlay(){
+ if(!state.selected)return;
+ const m=state.selected;const choices=$("choices");choices.replaceChildren();
+ for(const url of m.serverUrls){
+  const box=document.createElement("section");box.className="choice";const host=new URL(url).hostname;box.innerHTML=`<h3>${escapeHtml(host)}</h3>`;
+  const data=await openFolder(m.isFolder?url:m.url.substring(0,m.url.lastIndexOf("/")+1));const videos=data.videos.length?data.videos:(!m.isFolder?[{name:m.rawName||m.title,url:m.url}]:[]);
+  if(!videos.length){box.innerHTML+=`<small>No playable files found</small>`}
+  for(const v of videos){
+   const row=document.createElement("div");row.className="choiceActions";row.innerHTML=`<strong style="flex-basis:100%">${escapeHtml(v.name)}</strong>`;
+   const buttons=[["In app",()=>playInApp(v,data.subs)],["VLC",()=>external(v.url,"vlc")],["MX Player",()=>external(v.url,"mx")],["Browser",()=>window.open(v.url,"_blank","noopener")]];
+   for(const [label,fn] of buttons){const b=document.createElement("button");b.textContent=label;b.onclick=fn;row.append(b)}
+   box.append(row);
+  }
+  choices.append(box);
+ }
+ $("playDialog").showModal();
+}
+function playInApp(v,subs){
+ const p=$("player");p.replaceChildren();p.src=v.url;
+ for(let i=0;i<subs.length;i++){const t=document.createElement("track");t.src=subs[i].url;t.kind="subtitles";t.label=subs[i].name;t.default=i===0;p.append(t)}
+ $("playDialog").close();$("videoDialog").showModal();p.play().catch(()=>{})
+}
+function external(url,kind){
+ const u=new URL(url);const pkg=kind==="vlc"?"org.videolan.vlc":"com.mxtech.videoplayer.ad";
+ window.location.href=`intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(":","")};package=${pkg};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+}
+async function share(){
+ const m=state.selected;if(!m)return;const url=m.serverUrls[0];if(navigator.share)await navigator.share({title:m.title,url}).catch(()=>{});else navigator.clipboard?.writeText(url);
+}
+function renderServers(){
+ $("serverList").replaceChildren();
+ state.servers.forEach((s,i)=>{const row=document.createElement("div");row.className="serverRow";row.innerHTML=`<span><strong>${escapeHtml(s.name)}</strong><br><small>${escapeHtml(s.url)}</small></span>`;const b=document.createElement("button");b.textContent="Remove";b.onclick=()=>{state.servers.splice(i,1);set("servers",state.servers);renderServers()};row.append(b);$("serverList").append(row)})
+}
+function bind(){
+ $("search").oninput=render;$("rebuild").onclick=rebuild;$("home").onclick=()=>{$("search").value="";render()};
+ $("detailClose").onclick=()=>$("detail").close();$("playClose").onclick=()=>$("playDialog").close();$("settingsClose").onclick=()=>$("settingsDialog").close();
+ $("videoClose").onclick=()=>{$("player").pause();$("player").removeAttribute("src");$("player").load();$("videoDialog").close()};
+ $("settings").onclick=()=>{$("tmdbKey").value=state.tmdbKey;renderServers();$("settingsDialog").showModal()};
+ $("tmdbKey").onchange=()=>{state.tmdbKey=$("tmdbKey").value.trim();set("tmdbKey",state.tmdbKey)};
+ $("addServer").onclick=()=>{const name=$("serverName").value.trim();let url=$("serverUrl").value.trim();if(!name||!/^https?:\/\//i.test(url)){alert("Enter a server name and http(s) address.");return}if(!url.endsWith("/"))url+="/";if(!state.servers.some(s=>s.url===url)){state.servers.push({name,url});set("servers",state.servers);$("serverName").value="";$("serverUrl").value="";renderServers()}};
+ $("play").onclick=showPlay;$("share").onclick=share;
+ $("myList").onclick=()=>{const m=state.selected;if(!m)return;const exists=state.myList.some(x=>x.url===m.url);state.myList=exists?state.myList.filter(x=>x.url!==m.url):[m,...state.myList];set("myList",state.myList);$("myList").textContent=exists?"+ My List":"Remove from My List"};
+ $("watched").onclick=()=>{const m=state.selected;if(!m)return;const watched=isWatched(m);m.serverUrls.forEach(u=>{state.watched=watched?state.watched.filter(x=>x!==u):[...new Set([...state.watched,u])]});set("watched",state.watched);$("watched").textContent=watched?"Mark watched":"Remove watched";render()};
+}
+bind();
+if(!loadSavedIndex())rebuild();
+</script>
 </body>
 </html>
