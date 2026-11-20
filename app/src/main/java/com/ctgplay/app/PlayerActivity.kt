@@ -8,13 +8,12 @@ import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
-import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -36,6 +35,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -46,6 +49,8 @@ import kotlin.math.abs
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
+    private data class ServerOption(val url: String, val label: String)
+
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
     private var urls: List<String> = emptyList()
@@ -56,77 +61,162 @@ class PlayerActivity : Activity() {
     private var lastId: String? = null
     private var toast: Toast? = null
     private var locked = false
-    private var volumeRow: LinearLayout? = null
+    private var servers: List<ServerOption> = emptyList()
+    private var serverIndex = 0
+    private var serverButton: TextView? = null
 
     // touch gestures
     private var swiped = false
     private var volF = -1f
 
-    private fun addPlayerOverlay() {
-        val root = findViewById<FrameLayout>(android.R.id.content)
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(24, 24, 24, 24)
-        }
-
-        fun button(label: String, onClick: () -> Unit): Button =
-            Button(this).apply {
-                text = label
-                setOnClickListener { onClick() }
-            }
-
-        bar.addView(button("CC") { showSubtitlePicker() })
-        var lockButton: Button? = null
-        lockButton = button(if (locked) "Unlock" else "Lock") {
+    private fun addPlayerControls() {
+        val basic = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)
+        val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
+        serverButton = addControl(basic, "Server") { showServerPicker() }
+        var lockButton: TextView? = null
+        lockButton = addControl(extra, "Lock") {
             locked = !locked
             lockButton?.text = if (locked) "Unlock" else "Lock"
-            view.useController = !locked
             hint(if (locked) "Player locked" else "Player unlocked")
         }
-        bar.addView(lockButton)
-        bar.addView(button("External") { openExternal() })
-        bar.addView(button("Share") { shareVideo() })
-        volumeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val label = TextView(this@PlayerActivity).apply {
-                text = "Volume "
-                setTextColor(Color.WHITE)
-                setPadding(24, 24, 8, 24)
-            }
-            addView(label)
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val slider = SeekBar(this@PlayerActivity).apply {
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar, value: Int, fromUser: Boolean) {
-                        if (fromUser) am.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0)
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar) {}
-                    override fun onStopTrackingTouch(s: SeekBar) {}
-                })
-            }
-            slider.max = max
-            slider.progress = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            addView(slider, LinearLayout.LayoutParams(500, ViewGroup.LayoutParams.WRAP_CONTENT))
-            visibility = View.GONE
-        }
-        bar.addView(button("Volume") {
-            volumeRow?.visibility = if (volumeRow?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        })
-        val params = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.TOP or android.view.Gravity.END,
-        )
-        root.addView(bar, params)
-        val volumeParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.TOP or android.view.Gravity.START,
-        )
-        volumeParams.topMargin = 180
-        root.addView(volumeRow, volumeParams)
+        addControl(extra, "CC") { showSubtitlePicker() }
+        addControl(extra, "External") { openExternal() }
+        addControl(extra, "Share") { shareVideo() }
+        addControl(extra, "Volume") { showVolumeControl() }
     }
+
+    private fun addControl(parent: LinearLayout, label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            setPadding(10, 8, 10, 8)
+            setOnClickListener {
+                view.showController()
+                action()
+            }
+            parent.addView(
+                this,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
+
+    private fun showVolumeControl() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val slider = SeekBar(this).apply {
+            this.max = max
+            progress = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, value: Int, fromUser: Boolean) {
+                    if (fromUser) am.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Volume")
+            .setView(slider)
+            .setPositiveButton("Done", null)
+            .create()
+        dialog.setOnDismissListener { view.showController() }
+        dialog.show()
+    }
+
+    private fun showServerPicker() {
+        if (servers.size < 2) {
+            hint("No other servers available")
+            return
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Choose server")
+            .setSingleChoiceItems(servers.mapIndexed { i, s ->
+                (if (i == serverIndex) "✓ " else "") + s.label
+            }.toTypedArray(), serverIndex) { dialog, which ->
+                dialog.dismiss()
+                if (which != serverIndex) switchServer(which)
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnDismissListener { view.showController() }
+        dialog.show()
+    }
+
+    private fun switchServer(index: Int) {
+        if (index !in servers.indices) return
+        val oldPlayer = player ?: return
+        serverButton?.isEnabled = false
+        val oldIndex = oldPlayer.currentMediaItemIndex
+        val currentName = names.getOrNull(oldIndex).orEmpty()
+        val position = oldPlayer.currentPosition
+        val option = servers[index]
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val folder = loadServerFolder(option.url, currentName)
+                if (folder.videos.isEmpty()) throw IllegalStateException("No videos found on ${option.label}")
+                val oldName = currentName.substringAfterLast('/').substringBeforeLast('.')
+                val nextIndex = folder.videos.indexOfFirst {
+                    Names.baseName(it.name).equals(oldName, ignoreCase = true)
+                }.takeIf { it >= 0 } ?: oldIndex.coerceIn(folder.videos.indices)
+                val nextUrls = folder.videos.map { it.url }
+                val nextNames = folder.videos.map { Names.baseName(it.name) }
+                val nextSubs = folder.videos.map { Names.subsFor(folder, it).map(DirEntry::url) }
+                val nextItems = buildMediaItems(nextUrls, nextSubs)
+                oldPlayer.setMediaItems(nextItems, nextIndex, position)
+                oldPlayer.prepare()
+                oldPlayer.playWhenReady = true
+                urls = nextUrls
+                names = nextNames
+                subs = nextSubs
+                start = nextIndex
+                serverIndex = index
+                serverButton?.text = "Server: ${option.label}"
+                hint("Playing from ${option.label}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@PlayerActivity, e.message ?: "Could not switch server", Toast.LENGTH_LONG).show()
+            } finally {
+                serverButton?.isEnabled = true
+                view.showController()
+            }
+        }
+    }
+
+    private suspend fun loadServerFolder(url: String, currentName: String): Folder {
+        if (Names.isVideo(Uri.decode(Uri.parse(url).lastPathSegment.orEmpty()))) {
+            val parent = url.substringBeforeLast('/') + "/"
+            val folder = Net.folder(parent)
+            val target = Uri.decode(Uri.parse(url).lastPathSegment.orEmpty())
+            val video = folder.videos.firstOrNull { it.name.equals(target, ignoreCase = true) }
+                ?: DirEntry(target, url, false, 0, 0)
+            return Folder(listOf(video), folder.subs, emptyList())
+        }
+
+        val folder = Net.folder(url)
+        if (folder.videos.isNotEmpty() || folder.dirs.isEmpty()) return folder
+        val seasonMatch = Regex("(?i)s(\\d{1,2})e\\d{1,3}").find(currentName)?.groupValues?.get(1)?.toIntOrNull()
+        val seasons = folder.dirs.sortedWith(compareBy({ seasonNumber(it.name) != seasonMatch }, { Names.natKey(it.name) }))
+        var fallback: Folder? = null
+        for (season in seasons) {
+            val candidate = Net.folder(season.url)
+            if (fallback == null && candidate.videos.isNotEmpty()) fallback = candidate
+            if (candidate.videos.any { Names.baseName(it.name).equals(currentName, ignoreCase = true) }) return candidate
+            if (seasonMatch != null && seasonNumber(season.name) == seasonMatch && candidate.videos.isNotEmpty()) {
+                return candidate
+            }
+        }
+        return fallback ?: folder
+    }
+
+    private fun seasonNumber(name: String): Int? =
+        Regex("(?i)season\\s*(\\d+)|s(\\d+)").find(name)?.let {
+            (it.groupValues[1].ifEmpty { it.groupValues[2] }).toIntOrNull()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,6 +227,17 @@ class PlayerActivity : Activity() {
         names = intent.getStringArrayListExtra("names") ?: arrayListOf()
         start = intent.getIntExtra("start", 0)
         key = intent.getStringExtra("key") ?: ""
+        val serverJson = try {
+            JSONArray(intent.getStringExtra("servers") ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+        servers = (0 until serverJson.length()).mapNotNull { i ->
+            val option = serverJson.optJSONObject(i) ?: return@mapNotNull null
+            val url = option.optString("url")
+            if (url.isBlank()) null else ServerOption(url, option.optString("label", Uri.parse(url).host ?: url))
+        }
+        if (servers.isEmpty() && key.isNotBlank()) servers = listOf(ServerOption(key, Uri.parse(key).host ?: key))
         val sj = try {
             JSONArray(intent.getStringExtra("subs") ?: "[]")
         } catch (e: Exception) {
@@ -163,7 +264,7 @@ class PlayerActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         setContentView(root)
-        addPlayerOverlay()
+        addPlayerControls()
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -241,26 +342,7 @@ class PlayerActivity : Activity() {
             .build()
         p.setPauseAtEndOfMediaItems(!Store.autoNext)
 
-        val subsOn = Store.subsDefault
-        val items = urls.mapIndexed { i, u ->
-            val sl = subs.getOrNull(i).orEmpty().mapIndexed { j, s ->
-                val mime = when (Names.ext(s.substringBefore('?'))) {
-                    "vtt" -> MimeTypes.TEXT_VTT
-                    "ass", "ssa" -> MimeTypes.TEXT_SSA
-                    else -> MimeTypes.APPLICATION_SUBRIP
-                }
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
-                    .setMimeType(mime)
-                    .setLabel(Uri.decode(s.substringAfterLast('/')))
-                    .setSelectionFlags(if (j == 0 && subsOn) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
-            MediaItem.Builder()
-                .setMediaId(u)
-                .setUri(u)
-                .setSubtitleConfigurations(sl)
-                .build()
-        }
+        val items = buildMediaItems(urls, subs)
 
         val startIdx = start.coerceIn(0, items.size - 1)
         p.setMediaItems(items, startIdx, Store.getPos(urls[startIdx]))
@@ -283,6 +365,30 @@ class PlayerActivity : Activity() {
 
         view.player = p
         player = p
+        serverButton?.text = servers.getOrNull(serverIndex)?.let { "Server: ${it.label}" } ?: "Server"
+    }
+
+    private fun buildMediaItems(itemUrls: List<String>, itemSubs: List<List<String>>): List<MediaItem> {
+        val subsOn = Store.subsDefault
+        return itemUrls.mapIndexed { i, u ->
+            val sl = itemSubs.getOrNull(i).orEmpty().mapIndexed { j, s ->
+                val mime = when (Names.ext(s.substringBefore('?'))) {
+                    "vtt" -> MimeTypes.TEXT_VTT
+                    "ass", "ssa" -> MimeTypes.TEXT_SSA
+                    else -> MimeTypes.APPLICATION_SUBRIP
+                }
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
+                    .setMimeType(mime)
+                    .setLabel(Uri.decode(s.substringAfterLast('/')))
+                    .setSelectionFlags(if (j == 0 && subsOn) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+            MediaItem.Builder()
+                .setMediaId(u)
+                .setUri(u)
+                .setSubtitleConfigurations(sl)
+                .build()
+        }
     }
 
     private fun savePosition() {
@@ -392,7 +498,9 @@ class PlayerActivity : Activity() {
 
     /** With the controls hidden, left/right on the remote seek 10 seconds. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (locked) return true
+        if (locked && event.action == KeyEvent.ACTION_DOWN && !view.isControllerFullyVisible &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+        ) return true
         val p = player
         if (p != null && !view.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {

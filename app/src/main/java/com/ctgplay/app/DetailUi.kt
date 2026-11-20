@@ -4,7 +4,6 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.app.AlertDialog
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -58,50 +57,22 @@ import kotlinx.coroutines.launch
 private fun startPlay(ctx: Context, movie: Movie, f: Folder, index: Int) {
     Store.pushRecent(movie)
     val subsJson = JSONArray(f.videos.map { v -> JSONArray(Names.subsFor(f, v).map { it.url }) })
+    val serverUrls = (listOf(movie.url) + movie.serverUrls).distinct()
+    val serversJson = JSONArray(serverUrls.map { url ->
+        val source = Store.sources().firstOrNull { url.startsWith(it.url, ignoreCase = true) }
+        org.json.JSONObject()
+            .put("url", url)
+            .put("label", source?.name ?: Uri.parse(url).host ?: url)
+    })
     ctx.startActivity(
         Intent(ctx, PlayerActivity::class.java)
             .putStringArrayListExtra("urls", ArrayList(f.videos.map { it.url }))
             .putStringArrayListExtra("names", ArrayList(f.videos.map { Names.baseName(it.name) }))
             .putExtra("subs", subsJson.toString())
+            .putExtra("servers", serversJson.toString())
             .putExtra("start", index)
             .putExtra("key", movie.url)
     )
-}
-
-private fun chooseServerAndPlay(ctx: Context, movie: Movie, index: Int = 0) {
-    val servers = movie.serverUrls.distinct()
-    if (servers.size <= 1) {
-        movieServerLoad(ctx, servers.firstOrNull() ?: movie.url, movie, index)
-        return
-    }
-    val labels = servers.map { u ->
-        Store.sources().firstOrNull { s ->
-            u.startsWith(s.url, ignoreCase = true)
-        }?.name ?: Uri.parse(u).host ?: u
-    }.toTypedArray()
-    AlertDialog.Builder(ctx)
-        .setTitle("Choose server")
-        .setItems(labels) { _, i ->
-            movieServerLoad(ctx, servers[i], movie, index)
-        }
-        .show()
-}
-
-private fun movieServerLoad(ctx: Context, url: String, movie: Movie, index: Int) {
-    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-        try {
-            val f = if (movie.isFolder) Net.folder(url) else {
-                val parent = url.substringBeforeLast('/') + "/"
-                val parentFolder = Net.folder(parent)
-                val me = parentFolder.videos.firstOrNull { it.url == url }
-                    ?: DirEntry(movie.rawName, url, false, 0, 0)
-                Folder(listOf(me), parentFolder.subs, emptyList())
-            }
-            startPlay(ctx, movie.copy(url = url, serverUrls = movie.serverUrls), f, index)
-        } catch (e: Exception) {
-            Toast.makeText(ctx, "Could not open this server", Toast.LENGTH_LONG).show()
-        }
-    }
 }
 
 private fun enqueueDownload(ctx: Context, v: DirEntry) {
@@ -269,8 +240,7 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FocusButton(playLabel, Modifier.focusRequester(playFocus), primary = true) {
                         target?.let {
-                            if (playbackMovie.serverUrls.size > 1) chooseServerAndPlay(ctx, playbackMovie, it.second)
-                            else startPlay(ctx, movie, it.first, it.second)
+                            startPlay(ctx, movie.copy(serverUrls = playbackMovie.serverUrls), it.first, it.second)
                         }
                     }
                     FocusButton(if (inList) "✓ My List" else "+ My List") {
@@ -357,8 +327,7 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
                             showSave = !Device.tv,
                             onSave = { enqueueDownload(ctx, v) },
                         ) {
-                            if (playbackMovie.serverUrls.size > 1) chooseServerAndPlay(ctx, playbackMovie, i)
-                            else startPlay(ctx, movie, ef, i)
+                            startPlay(ctx, movie.copy(serverUrls = playbackMovie.serverUrls), ef, i)
                         }
                     }
                 }

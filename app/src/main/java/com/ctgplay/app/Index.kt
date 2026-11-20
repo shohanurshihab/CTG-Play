@@ -69,7 +69,7 @@ object Indexer {
 
     fun startIfNeeded() {
         load()
-        if (items.isEmpty() && !running) rebuild()
+        if (!running) rebuild()
     }
 
     fun rebuild() {
