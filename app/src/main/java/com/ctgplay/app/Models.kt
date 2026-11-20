@@ -1,6 +1,7 @@
 package com.ctgplay.app
 
 import org.json.JSONObject
+import org.json.JSONArray
 
 data class Root(val name: String, val url: String)
 
@@ -42,6 +43,7 @@ data class Movie(
     val tmdbId: Long?,
     val tv: Boolean,
     val modified: Long = 0L,
+    val serverUrls: List<String> = listOf(url),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("t", title)
@@ -52,18 +54,26 @@ data class Movie(
         .put("i", tmdbId ?: JSONObject.NULL)
         .put("tv", tv)
         .put("m", modified)
+        .put("s", JSONArray(serverUrls))
 
     companion object {
-        fun fromJson(o: JSONObject) = Movie(
-            o.getString("t"),
-            if (o.isNull("y")) null else o.getString("y"),
-            o.getString("u"),
-            o.getBoolean("f"),
-            o.getString("r"),
-            if (o.isNull("i")) null else o.getLong("i"),
-            o.optBoolean("tv", false),
-            o.optLong("m", 0L),
-        )
+        fun fromJson(o: JSONObject): Movie {
+            val urls = o.optJSONArray("s")?.let { a ->
+                (0 until a.length()).map { a.getString(it) }.distinct()
+            }.orEmpty()
+            val url = o.getString("u")
+            return Movie(
+                o.getString("t"),
+                if (o.isNull("y")) null else o.getString("y"),
+                url,
+                o.getBoolean("f"),
+                o.getString("r"),
+                if (o.isNull("i")) null else o.getLong("i"),
+                o.optBoolean("tv", false),
+                o.optLong("m", 0L),
+                if (urls.isEmpty()) listOf(url) else urls,
+            )
+        }
     }
 }
 

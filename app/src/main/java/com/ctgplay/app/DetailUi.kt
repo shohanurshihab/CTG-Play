@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.app.AlertDialog
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -52,6 +53,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONArray
+import kotlinx.coroutines.launch
 
 private fun startPlay(ctx: Context, movie: Movie, f: Folder, index: Int) {
     Store.pushRecent(movie)
@@ -64,6 +66,42 @@ private fun startPlay(ctx: Context, movie: Movie, f: Folder, index: Int) {
             .putExtra("start", index)
             .putExtra("key", movie.url)
     )
+}
+
+private fun chooseServerAndPlay(ctx: Context, movie: Movie, index: Int = 0) {
+    val servers = movie.serverUrls.distinct()
+    if (servers.size <= 1) {
+        movieServerLoad(ctx, servers.firstOrNull() ?: movie.url, movie, index)
+        return
+    }
+    val labels = servers.map { u ->
+        Store.sources().firstOrNull { s ->
+            u.startsWith(s.url, ignoreCase = true)
+        }?.name ?: Uri.parse(u).host ?: u
+    }.toTypedArray()
+    AlertDialog.Builder(ctx)
+        .setTitle("Choose server")
+        .setItems(labels) { _, i ->
+            movieServerLoad(ctx, servers[i], movie, index)
+        }
+        .show()
+}
+
+private fun movieServerLoad(ctx: Context, url: String, movie: Movie, index: Int) {
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+        try {
+            val f = if (movie.isFolder) Net.folder(url) else {
+                val parent = url.substringBeforeLast('/') + "/"
+                val parentFolder = Net.folder(parent)
+                val me = parentFolder.videos.firstOrNull { it.url == url }
+                    ?: DirEntry(movie.rawName, url, false, 0, 0)
+                Folder(listOf(me), parentFolder.subs, emptyList())
+            }
+            startPlay(ctx, movie.copy(url = url, serverUrls = movie.serverUrls), f, index)
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Could not open this server", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 private fun enqueueDownload(ctx: Context, v: DirEntry) {
@@ -181,6 +219,9 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
     }
 
     val r = root
+    val playbackMovie = remember(movie, Indexer.count) {
+        movie.copy(serverUrls = Indexer.matchServers(movie))
+    }
     val seasons = remember(r) { r?.dirs.orEmpty().sortedBy { Names.natKey(it.name) } }
     val epFolder: Folder? = if (r != null && r.videos.isNotEmpty()) r else seasonFolder
     val focusIdx = remember(epFolder) {
@@ -227,10 +268,34 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FocusButton(playLabel, Modifier.focusRequester(playFocus), primary = true) {
-                        target?.let { startPlay(ctx, movie, it.first, it.second) }
+                        target?.let {
+                            if (playbackMovie.serverUrls.size > 1) chooseServerAndPlay(ctx, playbackMovie, it.second)
+                            else startPlay(ctx, movie, it.first, it.second)
+                        }
                     }
                     FocusButton(if (inList) "✓ My List" else "+ My List") {
                         inList = Store.toggleList(movie)
+                    }
+                    target?.let {
+                        val ep = it.first.videos[it.second]
+                        var watched by remember(ep.url) { mutableStateOf(Store.isDone(ep.url)) }
+                        FocusButton(if (watched) "Remove watched" else "Mark watched") {
+                            watched = !watched
+                            Store.setDone(ep.url, watched)
+                        }
+                    }
+                    val trailerId = meta?.tmdbId
+                    if (trailerId != null) {
+                        FocusButton("Trailer") {
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                                val url = Tmdb.trailerUrl(Store.tmdbKey, if (movie.tv) "tv" else "movie", trailerId)
+                                if (url != null) {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                } else {
+                                    Toast.makeText(ctx, "No trailer found", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
                 }
                 val overview = meta?.overview
@@ -291,7 +356,10 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
                             highlight = pos > 0,
                             showSave = !Device.tv,
                             onSave = { enqueueDownload(ctx, v) },
-                        ) { startPlay(ctx, movie, ef, i) }
+                        ) {
+                            if (playbackMovie.serverUrls.size > 1) chooseServerAndPlay(ctx, playbackMovie, i)
+                            else startPlay(ctx, movie, ef, i)
+                        }
                     }
                 }
             } else if (ef == null && seasons.isNotEmpty()) {

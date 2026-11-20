@@ -23,6 +23,38 @@ object Tmdb {
         10765 to "Sci-Fi & Fantasy", 10766 to "Soap", 10767 to "Talk", 10768 to "War & Politics",
     )
 
+    suspend fun trailerUrl(key: String, kind: String, id: Long): String? = withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext null
+        try {
+            val url = HttpUrl.Builder()
+                .scheme("https")
+                .host("api.themoviedb.org")
+                .addPathSegments("3/$kind/$id/videos")
+                .addQueryParameter("api_key", key)
+                .build()
+            Net.client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val results = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results") ?: return@withContext null
+                for (i in 0 until results.length()) {
+                    val v = results.getJSONObject(i)
+                    if (v.optString("site") == "YouTube" &&
+                        v.optString("type") == "Trailer" &&
+                        v.optBoolean("official", false)
+                    ) return@withContext "https://www.youtube.com/watch?v=" + v.optString("key")
+                }
+                for (i in 0 until results.length()) {
+                    val v = results.getJSONObject(i)
+                    if (v.optString("site") == "YouTube" && v.optString("type") == "Trailer") {
+                        return@withContext "https://www.youtube.com/watch?v=" + v.optString("key")
+                    }
+                }
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Returns null when TMDB has no match. Throws on network / key errors. */
     suspend fun lookup(key: String, m: Movie): Meta? = withContext(Dispatchers.IO) {
         val kind = if (m.tv) "tv" else "movie"

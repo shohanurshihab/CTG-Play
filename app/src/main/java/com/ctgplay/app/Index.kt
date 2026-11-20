@@ -101,17 +101,18 @@ object Indexer {
                         // a folder that holds video files directly is a movie / show folder itself
                         val hasVideo = entries.any { !it.isDir && Names.isVideo(it.name) }
                         if (hasVideo && self != null) {
-                            found[self.url] = self.toMovie()
+                            val m = self.toMovie()
+                            mergeTitle(found, m)
                             return@launch
                         }
                         for (d in entries) {
                             if (Names.isHidden(d.name) || Names.isSubDir(d.name)) continue
                             if (!d.isDir) {
-                                if (Names.isVideo(d.name)) found[d.url] = d.toMovie()
+                                if (Names.isVideo(d.name)) mergeTitle(found, d.toMovie())
                             } else if (d.name.lowercase() in EXCLUDE) {
                                 continue
                             } else if (Names.looksLikeTitle(d.name)) {
-                                found[d.url] = d.toMovie()
+                                mergeTitle(found, d.toMovie())
                             } else if (depth < MAX_DEPTH) {
                                 visit(d.url, depth + 1, d)
                             }
@@ -121,7 +122,7 @@ object Indexer {
                 for (s in Store.sources()) visit(s.url, 0, null)
             }
 
-            val list = found.values.sortedByDescending { it.modified }
+            val list = dedupe(found.values.toList()).sortedByDescending { it.modified }
             items = list
             byTitle = null
             count = list.size
@@ -144,13 +145,37 @@ object Indexer {
     fun search(q: String): List<Movie> {
         val t = q.trim().lowercase()
         if (t.length < 2) return emptyList()
-        val hits = items.filter { it.title.lowercase().contains(t) }
+        val hits = dedupe(items).filter { it.title.lowercase().contains(t) }
         return hits.sortedBy { if (it.title.lowercase().startsWith(t)) 0 else 1 }.take(150)
     }
+
+    private fun mergeTitle(found: ConcurrentHashMap<String, Movie>, movie: Movie) {
+        val key = "${Names.norm(movie.title)}|${movie.year ?: ""}|${movie.tv}"
+        found.merge(key, movie) { a, b ->
+            val urls = (a.serverUrls + b.serverUrls).distinct()
+            val chosen = if (b.modified > a.modified) b else a
+            chosen.copy(serverUrls = urls, url = urls.first())
+        }
+    }
+
+    private fun dedupe(list: List<Movie>): List<Movie> =
+        list.groupBy { "${Names.norm(it.title)}|${it.year ?: ""}|${it.tv}" }
+            .map { (_, variants) ->
+                val chosen = variants.maxByOrNull { it.modified } ?: variants.first()
+                chosen.copy(serverUrls = variants.flatMap { it.serverUrls }.distinct(), url = chosen.url)
+            }
 
     /** Library entries whose title equals one of [titles] (used for "More like this"). */
     fun matchTitles(titles: List<String>): List<Movie> {
         val map = byTitle ?: items.groupBy { Names.norm(it.title) }.also { byTitle = it }
         return titles.mapNotNull { map[Names.norm(it)]?.firstOrNull() }.distinctBy { it.url }
+    }
+
+    fun matchServers(movie: Movie): List<String> {
+        val key = "${Names.norm(movie.title)}|${movie.year ?: ""}|${movie.tv}"
+        val matches = dedupe(items).filter {
+            "${Names.norm(it.title)}|${it.year ?: ""}|${it.tv}" == key
+        }
+        return (movie.serverUrls + matches.flatMap { it.serverUrls }).distinct()
     }
 }

@@ -12,13 +12,21 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
-import android.widget.Toast
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -46,10 +54,75 @@ class PlayerActivity : Activity() {
     private var key = ""
     private var lastId: String? = null
     private var toast: Toast? = null
+    private var locked = false
+    private var volumeRow: LinearLayout? = null
 
     // touch gestures
     private var swiped = false
     private var volF = -1f
+
+    private fun addPlayerOverlay() {
+        val root = findViewById<FrameLayout>(android.R.id.content)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(24, 24, 24, 24)
+        }
+
+        fun button(label: String, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                setOnClickListener { onClick() }
+            }
+
+        bar.addView(button("CC") { showSubtitlePicker() })
+        bar.addView(button(if (locked) "Unlock" else "Lock") {
+            locked = !locked
+            view.useController = !locked
+            hint(if (locked) "Player locked" else "Player unlocked")
+        })
+        bar.addView(button("External") { openExternal() })
+        bar.addView(button("Share") { shareVideo() })
+        volumeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val label = TextView(this@PlayerActivity).apply {
+                text = "Volume "
+                setTextColor(Color.WHITE)
+                setPadding(24, 24, 8, 24)
+            }
+            addView(label)
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val slider = SeekBar(this@PlayerActivity).apply {
+                max = max
+                progress = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, value: Int, fromUser: Boolean) {
+                        if (fromUser) am.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            addView(slider, LinearLayout.LayoutParams(500, ViewGroup.LayoutParams.WRAP_CONTENT))
+            visibility = View.GONE
+        }
+        bar.addView(button("Volume") {
+            volumeRow?.visibility = if (volumeRow?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        val params = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.TOP or android.view.Gravity.END,
+        )
+        root.addView(bar, params)
+        val volumeParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.TOP or android.view.Gravity.START,
+        )
+        volumeParams.topMargin = 180
+        root.addView(volumeRow, volumeParams)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,12 +153,19 @@ class PlayerActivity : Activity() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             controllerShowTimeoutMs = 4000
         }
-        setContentView(view)
+        val root = FrameLayout(this)
+        root.addView(view, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_MATCH_PARENT,
+        ))
+        setContentView(root)
+        addPlayerOverlay()
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (locked) return true
                 val p = player ?: return false
                 if (e.x < view.width / 2f) {
                     p.seekBack()
@@ -98,6 +178,7 @@ class PlayerActivity : Activity() {
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (locked) return true
                 if (e1 == null) return false
                 if (abs(distanceY) < abs(distanceX)) return false
                 swiped = true
@@ -246,6 +327,60 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun shareVideo() {
+        val url = urls.getOrNull(player?.currentMediaItemIndex ?: start) ?: return
+        val name = names.getOrNull(player?.currentMediaItemIndex ?: start) ?: "Video"
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, name)
+            .putExtra(Intent.EXTRA_TEXT, url)
+        startActivity(Intent.createChooser(send, "Share video"))
+    }
+
+    private fun showSubtitlePicker() {
+        val p = player ?: return
+        val idx = p.currentMediaItemIndex
+        val labels = mutableListOf("Off")
+        labels += subs.getOrNull(idx).orEmpty().map { s ->
+            Uri.decode(s.substringAfterLast('/').substringBefore('?'))
+        }
+        if (labels.size == 1) {
+            Toast.makeText(this, "No subtitles for this file", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Subtitles")
+            .setItems(labels.toTypedArray()) { _, i ->
+                val textTracks = p.currentTracks.groups.filter { group ->
+                    group.type == C.TRACK_TYPE_TEXT
+                }
+                val trackIndex = i - 1
+                val builder = TrackSelectionParameters.Builder(this)
+                if (i == 0) {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                } else {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    if (trackIndex >= 0) {
+                        var remaining = trackIndex
+                        for (group in textTracks) {
+                            for (j in 0 until group.length) {
+                                if (remaining == 0) {
+                                    builder.addOverride(
+                                        TrackSelectionOverride(group.mediaTrackGroup, listOf(j))
+                                    )
+                                    break
+                                }
+                                remaining--
+                            }
+                        }
+                    }
+                }
+                p.trackSelectionParameters = builder.build()
+                hint(if (i == 0) "Subtitles off" else labels[i])
+            }
+            .show()
+    }
+
     private fun hint(text: String) {
         toast?.cancel()
         toast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
@@ -253,6 +388,7 @@ class PlayerActivity : Activity() {
 
     /** With the controls hidden, left/right on the remote seek 10 seconds. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (locked) return true
         val p = player
         if (p != null && !view.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {

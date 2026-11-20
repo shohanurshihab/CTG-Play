@@ -173,6 +173,11 @@ fun LibraryScreen(
         }
         val sorted = if (sortNew) t.sortedByDescending { it.modified } else t.sortedBy { Names.natKey(it.name) }
         sorted.map { it.toMovie() }
+            .groupBy { "${Names.norm(it.title)}|${it.year ?: ""}|${it.tv}" }
+            .map { (_, variants) ->
+                val chosen = variants.maxByOrNull { it.modified } ?: variants.first()
+                chosen.copy(serverUrls = variants.flatMap { it.serverUrls }.distinct())
+            }
     }
 
     val controls: @Composable () -> Unit = {
@@ -317,16 +322,28 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text("Search movies and series") },
-            modifier = Modifier
+        Row(
+            Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Pad, vertical = 8.dp)
-                .focusRequester(focus),
-        )
+                .padding(horizontal = Pad, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = { Text("Search movies and series") },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focus),
+            )
+            if (Indexer.items.isNotEmpty()) {
+                FocusButton("Surprise me") {
+                    Indexer.items.randomOrNull()?.let(onOpen)
+                }
+            }
+        }
         if (Indexer.running) {
             Text(
                 Indexer.status.ifEmpty { "Building the search index..." },
