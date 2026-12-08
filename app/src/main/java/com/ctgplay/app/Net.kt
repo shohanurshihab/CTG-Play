@@ -72,6 +72,7 @@ object Net {
         val df = SimpleDateFormat("dd-MMM-yyyy HH:mm", Locale.US)
         val dfIso = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val out = ArrayList<DirEntry>()
+        val decodedBase = Uri.decode(base)
         for (a in doc.select("a[href]")) {
             val href = a.attr("href")
             if (href.isEmpty() || href.startsWith("?") || href.startsWith("#")) continue
@@ -81,7 +82,6 @@ object Net {
             // every entry must lie inside the current folder (this drops the parent link, site links and
             // font/script links); h5ai-style pages use root-relative hrefs such as "/Movies/Asian/"
             val decodedAbs = Uri.decode(abs)
-            val decodedBase = Uri.decode(base)
             if (decodedAbs == decodedBase || !decodedAbs.startsWith(decodedBase)) continue
 
             val path = href.substringBefore('?')

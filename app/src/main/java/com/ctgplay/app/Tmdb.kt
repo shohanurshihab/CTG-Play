@@ -193,14 +193,12 @@ object MetaRepo {
     suspend fun get(m: Movie): Meta? {
         val stableKey = stableCacheKey(m)
         mem[stableKey]?.let { return if (it.found) it else null }
-        Store.getMeta(stableKey)?.let {
-            mem[stableKey] = it
-            return if (it.found) it else null
+        val disk = withContext(Dispatchers.IO) {
+            Store.getMeta(stableKey) ?: Store.getMeta(m.url)?.also { Store.putMeta(stableKey, it) }
         }
-        Store.getMeta(m.url)?.let {
-            mem[stableKey] = it
-            Store.putMeta(stableKey, it)
-            return if (it.found) it else null
+        if (disk != null) {
+            mem[stableKey] = disk
+            return if (disk.found) disk else null
         }
         val key = Store.tmdbKey
         if (key.isBlank() || authFailed) return null
@@ -211,7 +209,7 @@ object MetaRepo {
                 val found = Tmdb.lookup(key, m)
                 val meta = found ?: Meta.NONE
                 mem[stableKey] = meta
-                Store.putMeta(stableKey, meta)
+                withContext(Dispatchers.IO) { Store.putMeta(stableKey, meta) }
                 found
             } catch (e: CancellationException) {
                 throw e

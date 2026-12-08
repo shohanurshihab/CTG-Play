@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -33,8 +34,30 @@ object Indexer {
     @Volatile
     var items: List<Movie> = emptyList()
 
+    /** Lookup tables built once per index, so Search and the details page never scan 40k titles on the UI thread. */
+    private class Snap(
+        val items: List<Movie>,
+        val lower: Array<String>,
+        val byKey: HashMap<String, Movie>,
+        val byNorm: HashMap<String, List<Movie>>,
+    )
+
     @Volatile
-    private var byTitle: Map<String, List<Movie>>? = null
+    private var snap: Snap? = null
+
+    private const val DAY = 24L * 60 * 60 * 1000
+
+    private fun key(m: Movie) = "${Names.norm(m.title)}|${m.year ?: ""}|${m.tv}"
+
+    private fun snapshot(): Snap {
+        val list = items
+        snap?.let { if (it.items === list) return it }
+        val byKey = HashMap<String, Movie>(list.size * 2)
+        for (x in list) byKey.merge(key(x), x) { a, b -> a.copy(serverUrls = (a.serverUrls + b.serverUrls).distinct()) }
+        val s = Snap(list, Array(list.size) { list[it].title.lowercase() }, byKey, HashMap(list.groupBy { Names.norm(it.title) }))
+        snap = s
+        return s
+    }
 
     var count by mutableStateOf(0)
     var running by mutableStateOf(false)
@@ -66,15 +89,25 @@ object Indexer {
         } catch (e: Exception) {
             // unreadable file: treat as empty
         }
-        items = list
-        byTitle = null
-        count = list.size
+        items = dedupe(list)
+        snap = null
+        snapshot()
+        count = items.size
         revision++
     }
 
+    /** Called once at start. Everything heavy runs off the UI thread, and servers are only re-crawled when the saved index is a day old. */
     fun startIfNeeded() {
-        load()
-        if (!running) rebuild()
+        scope.launch {
+            Store.migrateMeta()
+            load()
+            val f = file()
+            val stale = items.isEmpty() || !f.exists() || System.currentTimeMillis() - f.lastModified() > DAY
+            if (stale && !running) {
+                if (Device.tv && items.isNotEmpty()) delay(10_000) // let the screen settle before the crawl starts
+                rebuild()
+            }
+        }
     }
 
     fun rebuild() {
@@ -87,7 +120,7 @@ object Indexer {
     private suspend fun crawl() {
         val found = ConcurrentHashMap<String, Movie>()
         val pages = AtomicInteger(0)
-        val gate = Semaphore(6)
+        val gate = Semaphore(if (Device.tv) 2 else 6) // TV CPUs are weak: fewer parallel pages
         try {
             coroutineScope {
                 fun visit(url: String, depth: Int, self: DirEntry?) {
@@ -128,9 +161,14 @@ object Indexer {
             }
 
             val list = dedupe(found.values.toList()).sortedByDescending { it.modified }
+            if (list.isEmpty() && items.isNotEmpty()) {
+                status = "Indexing found nothing; kept the previous index"
+                return
+            }
             save(list)
             items = list
-            byTitle = null
+            snap = null
+            snapshot()
             count = list.size
             revision++
             status = "Indexed ${list.size} titles"
@@ -163,8 +201,14 @@ object Indexer {
     fun search(q: String): List<Movie> {
         val t = q.trim().lowercase()
         if (t.length < 2) return emptyList()
-        val hits = dedupe(items).filter { it.title.lowercase().contains(t) }
-        return hits.sortedBy { if (it.title.lowercase().startsWith(t)) 0 else 1 }.take(150)
+        val s = snapshot()
+        val first = ArrayList<Movie>()
+        val rest = ArrayList<Movie>()
+        for (i in s.lower.indices) {
+            val l = s.lower[i]
+            if (l.contains(t)) (if (l.startsWith(t)) first else rest).add(s.items[i])
+        }
+        return (first + rest).take(150)
     }
 
     private fun mergeTitle(found: ConcurrentHashMap<String, Movie>, movie: Movie) {
@@ -185,15 +229,12 @@ object Indexer {
 
     /** Library entries whose title equals one of [titles] (used for "More like this"). */
     fun matchTitles(titles: List<String>): List<Movie> {
-        val map = byTitle ?: items.groupBy { Names.norm(it.title) }.also { byTitle = it }
+        val map = snapshot().byNorm
         return titles.mapNotNull { map[Names.norm(it)]?.firstOrNull() }.distinctBy { it.url }
     }
 
     fun matchServers(movie: Movie): List<String> {
-        val key = "${Names.norm(movie.title)}|${movie.year ?: ""}|${movie.tv}"
-        val matches = dedupe(items).filter {
-            "${Names.norm(it.title)}|${it.year ?: ""}|${it.tv}" == key
-        }
-        return (movie.serverUrls + matches.flatMap { it.serverUrls }).distinct()
+        val hit = snapshot().byKey[key(movie)]
+        return (movie.serverUrls + (hit?.serverUrls ?: emptyList())).distinct()
     }
 }

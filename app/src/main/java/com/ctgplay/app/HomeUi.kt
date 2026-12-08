@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -51,7 +52,8 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
     val indexRevision = Indexer.revision
     val added = remember(indexRevision) { Indexer.items.take(30) }
     val listState = remember { Memory.list("home") }
-    var hero by remember { mutableStateOf<HeroInfo?>(null) }
+    // read only by HeroLayer/HeroTextLayer below, so moving focus redraws just the banner, not every row
+    val hero = remember { mutableStateOf<HeroInfo?>(null) }
     val restoreUrl = remember { Memory.takeRestore() }
     var restored by remember { mutableStateOf(false) }
     val needKey = Store.tmdbKey.isBlank()
@@ -60,7 +62,7 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
         HomeCtx(
             onFocus = { m, meta ->
                 Memory.setFocus("home", m.url)
-                hero = HeroInfo(m, meta)
+                hero.value = HeroInfo(m, meta)
             },
             onOpen = onOpen,
             restoreUrl = if (restored) null else restoreUrl,
@@ -92,14 +94,14 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
 
     if (Device.tv) {
         Box(Modifier.fillMaxSize()) {
-            HeroBackdrop(
-                hero?.meta?.backdrop,
+            HeroLayer(
+                hero,
                 Modifier
                     .fillMaxWidth()
                     .height(360.dp)
             )
             Column(Modifier.fillMaxSize()) {
-                HeroText(
+                HeroTextLayer(
                     hero,
                     needKey,
                     Modifier
@@ -132,6 +134,16 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
 }
 
 // ---------------------------------------------------------------- hero banners
+
+@Composable
+private fun HeroLayer(hero: State<HeroInfo?>, modifier: Modifier) {
+    HeroBackdrop(hero.value?.meta?.backdrop, modifier)
+}
+
+@Composable
+private fun HeroTextLayer(hero: State<HeroInfo?>, tip: Boolean, modifier: Modifier) {
+    HeroText(hero.value, tip, modifier)
+}
 
 @Composable
 fun HeroText(info: HeroInfo?, tip: Boolean, modifier: Modifier = Modifier) {

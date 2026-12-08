@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 
 const val SOURCES = "sources://"
@@ -317,8 +320,13 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
     var query by remember { mutableStateOf("") }
     val n = Indexer.count
     val revision = Indexer.revision
-    val results = remember(query, n, revision) {
-        if (query.trim().length >= 2) Indexer.search(query) else Indexer.items.take(60)
+    val results by produceState<List<Movie>>(Indexer.items.take(60), query, n, revision) {
+        if (query.trim().length >= 2) {
+            delay(200) // wait for the next key press before searching
+            value = withContext(Dispatchers.Default) { Indexer.search(query) }
+        } else {
+            value = Indexer.items.take(60)
+        }
     }
     val focus = remember { FocusRequester() }
     val state = remember { Memory.grid("search") }

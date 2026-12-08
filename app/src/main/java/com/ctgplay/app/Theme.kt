@@ -350,7 +350,11 @@ fun PosterCard(
         }
     }
     LaunchedEffect(focused, meta) {
-        if (focused) onFocus?.invoke(movie, meta)
+        if (focused) {
+            // on a TV, scrolling fast with the remote should not redraw the banner for every card it passes
+            if (Device.tv) delay(90)
+            onFocus?.invoke(movie, meta)
+        }
     }
 
     Column(
@@ -427,7 +431,7 @@ fun PosterCard(
 @Composable
 fun HeroBackdrop(url: String?, modifier: Modifier = Modifier, sideFade: Boolean = true) {
     Box(modifier) {
-        Crossfade(targetState = url, animationSpec = tween(500), label = "backdrop") { u ->
+        Crossfade(targetState = url, animationSpec = tween(if (Device.tv) 150 else 500), label = "backdrop") { u ->
             if (u != null) {
                 AsyncImage(
                     model = u,

@@ -7,6 +7,9 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import coil.Coil
+import coil.ImageLoader
+import coil.memory.MemoryCache
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +26,16 @@ class MainActivity : ComponentActivity() {
         val ui = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
         Device.tv = ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
             !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+
+        // posters: lighter bitmaps (half the memory), a bounded memory cache, and the app's own HTTP client
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .allowRgb565(true)
+                .crossfade(false)
+                .okHttpClient(Net.client)
+                .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (Device.tv) 0.15 else 0.25).build() }
+                .build()
+        )
 
         Indexer.startIfNeeded()
 

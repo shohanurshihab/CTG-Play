@@ -2,6 +2,8 @@ package com.ctgplay.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -133,7 +135,22 @@ object Store {
     }
 
     // ---- Poster / description cache ----
+    // One small file per title. The old way (one settings entry per title) rewrote the whole settings file
+    // on every save, which made weak TVs stall once a few thousand posters had been cached.
+    private fun metaDir(): File = File(appContext.cacheDir, "meta").also { it.mkdirs() }
+
+    private fun metaFile(key: String): File {
+        val d = MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+        return File(metaDir(), d.joinToString("") { "%02x".format(it) })
+    }
+
     fun getMeta(key: String): Meta? {
+        try {
+            val f = metaFile(key)
+            if (f.exists()) return Meta.fromJson(JSONObject(f.readText()))
+        } catch (e: Exception) {
+            // fall through to the old location
+        }
         val s = sp.getString("m:$key", null) ?: return null
         return try {
             Meta.fromJson(JSONObject(s))
@@ -143,12 +160,34 @@ object Store {
     }
 
     fun putMeta(key: String, m: Meta) {
-        sp.edit().putString("m:$key", m.toJson().toString()).apply()
+        try {
+            metaFile(key).writeText(m.toJson().toString())
+        } catch (e: Exception) {
+            // a full disk only means the poster is looked up again next time
+        }
     }
 
     fun clearMeta() {
+        metaDir().listFiles()?.forEach { it.delete() }
         val ed = sp.edit()
         sp.all.keys.filter { it.startsWith("m:") }.forEach { ed.remove(it) }
+        ed.apply()
+    }
+
+    /** Moves poster info saved by older versions out of the settings file. Run off the UI thread. */
+    fun migrateMeta() {
+        val old = sp.all.filterKeys { it.startsWith("m:") }
+        if (old.isEmpty()) return
+        for ((k, v) in old) {
+            try {
+                if (v is String) metaFile(k.removePrefix("m:")).writeText(v)
+            } catch (e: Exception) {
+                // keep the old entry if it could not be copied
+                return
+            }
+        }
+        val ed = sp.edit()
+        old.keys.forEach { ed.remove(it) }
         ed.apply()
     }
 
