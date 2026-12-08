@@ -27,7 +27,14 @@ object Store {
 
     /** Key typed in Settings, otherwise the one built into the APK. */
     val tmdbKey: String
-        get() = tmdbKeyOverride.ifBlank { BuildConfig.TMDB_API_KEY }
+        get() = tmdbKeyOverride.ifBlank { BuildConfig.TMDB_API_KEY.ifBlank { defaultKey() } }
+
+    // Built-in fallback key, lightly obfuscated (XOR + Base64) so it isn't plain text in the APK.
+    private fun defaultKey(): String = try {
+        val x = "ctgplay!".toByteArray()
+        val d = android.util.Base64.decode("B0FfRg1UHENVEVZEXFNBQlBDVUMPWUlEWhBTQg0DHxQ=", android.util.Base64.DEFAULT)
+        String(ByteArray(d.size) { (d[it].toInt() xor x[it % x.size].toInt()).toByte() })
+    } catch (e: Exception) { "" }
 
     // ---- Player options ----
     var subsDefault: Boolean

@@ -73,6 +73,8 @@ class PlayerActivity : Activity() {
     private lateinit var rootView: FrameLayout
     private lateinit var lockButton: TextView
     private lateinit var titleOverlay: TextView
+    private lateinit var toolPanel: LinearLayout
+    private lateinit var toolScroll: android.widget.ScrollView
     private lateinit var adjustmentPanel: LinearLayout
     private lateinit var adjustmentLabel: TextView
     private lateinit var adjustmentSlider: ProgressBar
@@ -107,8 +109,25 @@ class PlayerActivity : Activity() {
     private var volF = -1f
 
     private fun addPlayerControls() {
-        val basic = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)
-        val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
+        // all tools live in one vertical panel on the left; it shows and hides together with the controls
+        toolPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setBackgroundColor(Color.argb(170, 0, 0, 0))
+        }
+        toolScroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(toolPanel)
+        }
+        rootView.addView(
+            toolScroll,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                setMargins(dp(10), dp(84), 0, dp(96))
+            },
+        )
+        val basic = toolPanel
+        val extra = toolPanel
         serverButton = addControl(basic, "Choose server", "Server") { showServerPicker() }
         addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
         addControl(extra, "Audio track", "Audio") { showAudioPicker() }
@@ -124,13 +143,13 @@ class PlayerActivity : Activity() {
     private fun addControl(parent: LinearLayout, description: String, label: String, action: () -> Unit): TextView =
         TextView(this).apply {
             text = label
-            textSize = 12f
+            textSize = 13f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            minWidth = dp(52)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            minWidth = dp(92)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             contentDescription = description
             setBackgroundResource(android.R.drawable.list_selector_background)
             setOnClickListener {
@@ -138,8 +157,8 @@ class PlayerActivity : Activity() {
                 view.showController()
                 action()
             }
-            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                setMargins(dp(3), 0, dp(3), 0)
+            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)).apply {
+                setMargins(0, dp(3), 0, dp(3))
             })
         }
 
@@ -226,7 +245,7 @@ class PlayerActivity : Activity() {
         handler.postDelayed(hideLockButton, 2500)
     }
 
-    private fun showTitle(index: Int) {
+    private fun showTitle(index: Int, autoHide: Boolean = true) {
         val filename = names.getOrNull(index).orEmpty()
         if (filename.isBlank()) return
         val episode = Regex(
@@ -253,7 +272,7 @@ class PlayerActivity : Activity() {
         titleOverlay.text = label
         titleOverlay.visibility = View.VISIBLE
         titleOverlay.alpha = 1f
-        handler.postDelayed(hideTitleOverlay, 4500)
+        if (autoHide) handler.postDelayed(hideTitleOverlay, 4500)
     }
 
     private fun showAdjustment(label: String, value: Int) {
@@ -420,7 +439,7 @@ class PlayerActivity : Activity() {
         view = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            controllerShowTimeoutMs = 4000
+            controllerShowTimeoutMs = 3000
         }
         rootView = FrameLayout(this)
         rootView.addView(view, FrameLayout.LayoutParams(
@@ -430,6 +449,17 @@ class PlayerActivity : Activity() {
         setContentView(rootView)
         addOverlays()
         addPlayerControls()
+        // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
+            if (vis == View.VISIBLE) {
+                toolScroll.visibility = View.VISIBLE
+                showTitle(player?.currentMediaItemIndex ?: start, autoHide = false)
+            } else {
+                toolScroll.visibility = View.GONE
+                handler.removeCallbacks(hideTitleOverlay)
+                handler.post(hideTitleOverlay)
+            }
+        })
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -890,6 +920,11 @@ class PlayerActivity : Activity() {
         toast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_DOWN && !locked && ::view.isInitialized && view.isControllerFullyVisible) view.showController()
+        return super.dispatchTouchEvent(ev)
+    }
+
     /** With the controls hidden, left/right on the remote seek 10 seconds. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (locked) {
@@ -906,6 +941,7 @@ class PlayerActivity : Activity() {
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN) showLockButton()
+        if (event.action == KeyEvent.ACTION_DOWN && view.isControllerFullyVisible) view.showController() // restart the hide timer
         if (event.action == KeyEvent.ACTION_DOWN && !view.isControllerFullyVisible &&
             (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
         ) {

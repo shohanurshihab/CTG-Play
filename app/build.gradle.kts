@@ -11,13 +11,28 @@ android {
         applicationId = "com.ctgplay.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // every CI run gets a higher number, which is how the app knows a newer build exists
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = run
+        versionName = "1.0.$run"
 
         // Optional: bake a TMDB key into the APK (set the TMDB_API_KEY secret on GitHub).
         // It can also be typed in the app under Settings.
         val tmdbKey = System.getenv("TMDB_API_KEY") ?: ""
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
+    }
+
+    signingConfigs {
+        // fixed key so each new build can install over the previous one (needed for in-app updates)
+        create("fixed") {
+            storeFile = file("ctgplay.keystore")
+            storePassword = "ctgplay123"
+            keyAlias = "ctgplay"
+            keyPassword = "ctgplay123"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
     }
 
     buildFeatures {
@@ -47,6 +62,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")

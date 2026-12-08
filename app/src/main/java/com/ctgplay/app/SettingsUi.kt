@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +34,8 @@ fun SettingsScreen() {
     var newUrl by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     val w = if (Device.tv) 0.6f else 1f
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     Column(
         Modifier
@@ -45,9 +48,7 @@ fun SettingsScreen() {
 
         // ---- posters
         Text("TMDB API key (v3), for posters, descriptions and cast", fontSize = 16.sp)
-        if (BuildConfig.TMDB_API_KEY.isNotBlank()) {
-            Text("A key is already built into this app. Leave the box empty to use it.", color = Dim, fontSize = 13.sp)
-        }
+        Text("A key is already built into this app. Leave the box empty to use it, or paste your own to replace it.", color = Dim, fontSize = 13.sp)
         OutlinedTextField(
             value = key,
             onValueChange = {
@@ -121,6 +122,17 @@ fun SettingsScreen() {
         Text(indexLine, color = Dim, fontSize = 14.sp)
         if (!Indexer.running) {
             FocusButton("Rebuild search index") { Indexer.rebuild() }
+        }
+
+        // ---- app updates
+        Text("App updates", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        Text("Installed: ${BuildConfig.VERSION_NAME}", color = Dim, fontSize = 14.sp)
+        if (Updater.status.isNotBlank()) Text(Updater.status, color = if (Updater.available != null) Accent else Dim, fontSize = 14.sp)
+        if (!Updater.busy) {
+            FocusButton("Check for updates") { scope.launch { Updater.check() } }
+            if (Updater.available != null) {
+                FocusButton("Update to ${Updater.available}") { scope.launch { Updater.install(ctx) } }
+            }
         }
 
         // ---- data

@@ -65,6 +65,19 @@ object Indexer {
     var revision by mutableStateOf(0)
         private set
 
+    /** 0..1 while indexing. Total folders are unknown up front, so this is finished/discovered and never goes backwards. */
+    var progress by mutableStateOf(0f)
+        private set
+
+    private val claim = java.util.concurrent.atomic.AtomicBoolean(false)
+    private fun take(): Boolean = claim.compareAndSet(false, true)
+
+    /** True when the saved index is missing or older than a day. */
+    fun isStale(): Boolean {
+        val f = file()
+        return items.isEmpty() || !f.exists() || System.currentTimeMillis() - f.lastModified() > DAY
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun file() = File(Store.appContext.filesDir, "index.jsonl")
@@ -101,9 +114,7 @@ object Indexer {
         scope.launch {
             Store.migrateMeta()
             load()
-            val f = file()
-            val stale = items.isEmpty() || !f.exists() || System.currentTimeMillis() - f.lastModified() > DAY
-            if (stale && !running) {
+            if (isStale() && !running) {
                 if (Device.tv && items.isNotEmpty()) delay(10_000) // let the screen settle before the crawl starts
                 rebuild()
             }
@@ -111,19 +122,32 @@ object Indexer {
     }
 
     fun rebuild() {
-        if (running) return
+        if (!take()) return
         running = true
+        progress = 0f
         status = "Starting..."
-        scope.launch { crawl() }
+        scope.launch { crawl(if (Device.tv) 2 else 6) }
     }
 
-    private suspend fun crawl() {
+    /** For the background worker: runs a crawl to the end. Returns false if another crawl was already running or it failed. */
+    suspend fun rebuildAndWait(parallel: Int): Boolean {
+        if (!take()) return false
+        running = true
+        progress = 0f
+        status = "Starting..."
+        return crawl(parallel)
+    }
+
+    private suspend fun crawl(parallel: Int): Boolean {
         val found = ConcurrentHashMap<String, Movie>()
         val pages = AtomicInteger(0)
-        val gate = Semaphore(if (Device.tv) 2 else 6) // TV CPUs are weak: fewer parallel pages
+        val queued = AtomicInteger(0)
+        val gate = Semaphore(parallel)
+        var ok = false
         try {
             coroutineScope {
                 fun visit(url: String, depth: Int, self: DirEntry?) {
+                    queued.incrementAndGet()
                     launch {
                         if (found.size >= MAX_ITEMS) return@launch
                         val entries = try {
@@ -131,9 +155,12 @@ object Indexer {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            pages.incrementAndGet()
                             return@launch
                         }
                         val n = pages.incrementAndGet()
+                        val p = minOf(0.97f, n.toFloat() / maxOf(1, queued.get()))
+                        if (p > progress) progress = p
                         if (n % 5 == 0) status = "Indexing... $n folders, ${found.size} titles"
 
                         // a folder that holds video files directly is a movie / show folder itself
@@ -163,7 +190,7 @@ object Indexer {
             val list = dedupe(found.values.toList()).sortedByDescending { it.modified }
             if (list.isEmpty() && items.isNotEmpty()) {
                 status = "Indexing found nothing; kept the previous index"
-                return
+                return false
             }
             save(list)
             items = list
@@ -172,13 +199,17 @@ object Indexer {
             count = list.size
             revision++
             status = "Indexed ${list.size} titles"
+            progress = 1f
+            ok = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             status = "Indexing failed: " + (e.message ?: "unknown error")
         } finally {
             running = false
+            claim.set(false)
         }
+        return ok
     }
 
     private fun save(list: List<Movie>) {

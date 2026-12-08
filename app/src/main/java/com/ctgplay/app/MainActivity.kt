@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import coil.Coil
+import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.memory.MemoryCache
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,9 +24,7 @@ class MainActivity : ComponentActivity() {
         Store.init(this)
 
         // one app for both: TVs and boxes without a touchscreen get the remote-control layout
-        val ui = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
-        Device.tv = ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-            !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        Device.detect(this)
 
         // posters: lighter bitmaps (half the memory), a bounded memory cache, and the app's own HTTP client
         Coil.setImageLoader(
@@ -38,6 +37,8 @@ class MainActivity : ComponentActivity() {
         )
 
         Indexer.startIfNeeded()
+        IndexWorker.schedule(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { Updater.check() }
 
         setContent {
             MaterialTheme(

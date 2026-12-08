@@ -55,6 +55,12 @@ internal val Danger = Color(0xFFFF8A80)
 /** Set once at start: true on Android TV / boxes without a touchscreen. */
 object Device {
     var tv: Boolean = false
+
+    fun detect(c: android.content.Context) {
+        val ui = c.getSystemService(android.content.Context.UI_MODE_SERVICE) as android.app.UiModeManager
+        tv = ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+            !c.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    }
 }
 
 internal val Pad: Dp get() = if (Device.tv) 48.dp else 16.dp
@@ -117,6 +123,22 @@ fun Shell(current: String, onNav: (String) -> Unit, content: @Composable () -> U
             .background(Bg)
     ) {
         if (Device.tv) NavBar(current, onNav)
+        if (Indexer.running) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { Indexer.progress },
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+                color = Accent,
+                trackColor = PanelHi,
+            )
+            Text(
+                Indexer.status,
+                color = Dim,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 2.dp),
+            )
+        }
         Box(
             Modifier
                 .weight(1f)
