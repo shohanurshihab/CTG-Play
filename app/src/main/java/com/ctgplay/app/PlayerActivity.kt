@@ -2,12 +2,15 @@ package com.ctgplay.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,6 +42,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import kotlinx.coroutines.CancellationException
@@ -62,6 +66,7 @@ class PlayerActivity : Activity() {
     private data class ServerOption(val url: String, val label: String)
     private data class SubtitleFile(val uri: Uri, val label: String, val mimeType: String)
     private data class SubtitleTrack(val group: Tracks.Group, val index: Int, val label: String, val supported: Boolean)
+    private data class AudioTrack(val group: Tracks.Group, val index: Int, val label: String, val supported: Boolean)
 
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
@@ -106,6 +111,11 @@ class PlayerActivity : Activity() {
         val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
         serverButton = addControl(basic, "Choose server", "Server") { showServerPicker() }
         addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
+        addControl(extra, "Audio track", "Audio") { showAudioPicker() }
+        addControl(extra, "Playback speed", "Speed") { showSpeedPicker() }
+        addControl(extra, "Picture fit", "Fit") { cycleFit() }
+        addControl(extra, "Skip 85 seconds", "+85 s") { skip85() }
+        if (canPip()) addControl(extra, "Picture in picture", "PiP") { enterPip() }
         addControl(extra, "Open in external player", "External") { openExternal() }
         addControl(extra, "Share video", "Share") { shareVideo() }
         addControl(extra, "Volume", "Volume") { showVolumeControl() }
@@ -500,6 +510,11 @@ class PlayerActivity : Activity() {
             .setSeekForwardIncrementMs(10_000)
             .build()
         p.setPauseAtEndOfMediaItems(!Store.autoNext)
+        // English audio by default (and English embedded captions when "Subtitles on by default" is set)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage("en")
+            .apply { if (Store.subsDefault) setPreferredTextLanguage("en") }
+            .build()
 
         val items = buildMediaItems(urls, subs)
 
@@ -662,6 +677,105 @@ class PlayerActivity : Activity() {
                 dialog.setOnDismissListener { if (!locked) view.showController() }
                 dialog.show()
             }
+    }
+
+    private fun showAudioPicker() {
+        val p = player ?: return
+        val tracks = p.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { group ->
+                (0 until group.length).map { i ->
+                    val f = group.getTrackFormat(i)
+                    val lang = f.language?.takeIf { it.isNotBlank() && it != "und" }
+                        ?.let { code -> java.util.Locale(code).displayLanguage.ifBlank { code } }
+                    val label = listOfNotNull(
+                        f.label?.takeIf(String::isNotBlank),
+                        lang,
+                        f.channelCount.takeIf { it > 0 }?.let { "${it}ch" },
+                        f.sampleMimeType?.substringAfter('/')?.uppercase(),
+                    ).distinct().joinToString(" · ").ifBlank { "Audio track" }
+                    AudioTrack(group, i, label + if (group.isTrackSelected(i)) " ✓" else "", group.isTrackSupported(i))
+                }
+            }
+        if (tracks.size < 2) {
+            hint(if (tracks.isEmpty()) "No audio tracks found" else "This file has only one audio track")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Audio track")
+            .setItems(tracks.map { it.label + if (it.supported) "" else " (not supported)" }.toTypedArray()) { _, which ->
+                val t = tracks[which]
+                if (!t.supported) {
+                    hint("This device can't play that audio format")
+                } else {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .addOverride(TrackSelectionOverride(t.group.mediaTrackGroup, listOf(t.index)))
+                        .build()
+                    hint(t.label.removeSuffix(" ✓"))
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+            .also { dialog ->
+                dialog.setOnDismissListener { if (!locked) view.showController() }
+                dialog.show()
+            }
+    }
+
+    private val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+    private fun showSpeedPicker() {
+        val p = player ?: return
+        val current = speeds.indexOfFirst { it == p.playbackParameters.speed }.takeIf { it >= 0 } ?: 2
+        AlertDialog.Builder(this)
+            .setTitle("Playback speed")
+            .setSingleChoiceItems(speeds.map { "${it}x" }.toTypedArray(), current) { dialog, which ->
+                p.setPlaybackSpeed(speeds[which])
+                hint("Speed ${speeds[which]}x")
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+            .also { dialog ->
+                dialog.setOnDismissListener { if (!locked) view.showController() }
+                dialog.show()
+            }
+    }
+
+    private var fitIndex = 0
+
+    private fun cycleFit() {
+        val modes = intArrayOf(
+            AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+            AspectRatioFrameLayout.RESIZE_MODE_FILL,
+        )
+        val labels = arrayOf("Fit", "Zoom (crop edges)", "Stretch")
+        fitIndex = (fitIndex + 1) % modes.size
+        view.resizeMode = modes[fitIndex]
+        hint(labels[fitIndex])
+    }
+
+    private fun skip85() {
+        val p = player ?: return
+        val d = p.duration
+        val target = p.currentPosition + 85_000
+        p.seekTo(if (d != C.TIME_UNSET && d > 0) target.coerceAtMost(d - 1000) else target)
+        hint("+85 s")
+    }
+
+    private fun canPip(): Boolean =
+        Build.VERSION.SDK_INT >= 26 && !Device.tv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun enterPip() {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+        } catch (e: Exception) {
+            hint("Picture in picture is not available")
+        }
     }
 
     private fun disableSubtitles(p: ExoPlayer) {
