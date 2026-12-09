@@ -1,14 +1,14 @@
-# CTG Play - one app for Android TV and phones
+# Fliz - one app for Android TV and phones
 
 A streaming-style front end for the nginx directory ("Index of /") servers **ctghall.com/Data/** and
 **media.ctgfun.com** (more can be added in Settings). One APK for TVs, boxes, phones and tablets: it detects the
 device and switches between a remote-control layout (TV: top bar, D-pad focus) and a touch layout (bottom bar).
 
-Package id `com.ctgplay.app`, label "ftpflix". Kotlin + Jetpack Compose, media3 ExoPlayer, OkHttp, jsoup, Coil.
+Package id `com.ctgplay.app`, label "Fliz" (formerly CTG Play). Kotlin + Jetpack Compose, media3 ExoPlayer, OkHttp, jsoup, Coil.
 
 ## Install and update
 
-- Download **CtgPlay.apk** from the latest entry under **Releases** and install it
+- Download **Fliz.apk** from the latest entry under **Releases** and install it
   (allow "Install unknown apps" for the browser / file manager).
 - Every push to `main` builds the app on GitHub Actions and publishes a new release `v1.0.<run number>`.
 - Inside the app: **Settings > App updates > Check for updates**. The app also checks when it opens and shows
@@ -81,7 +81,7 @@ auto-next, servers (add / remove), rebuild index, app updates, clear caches / hi
 ## Build
 
 GitHub Actions (`.github/workflows/build.yml`) runs `gradle assembleDebug` on every push to `main`/`master` and on
-manual dispatch, uploads the APK as artifact `CtgPlay-APK`, and on `main` also creates the GitHub Release.
+manual dispatch, uploads the APK as artifact `Fliz-APK`, and on `main` also creates the GitHub Release.
 Optional repository secret `TMDB_API_KEY` bakes a key into the APK (otherwise the built-in key is used).
 There is no local Android SDK requirement for contributors who only use CI.
 

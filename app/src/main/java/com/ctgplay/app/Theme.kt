@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -160,7 +161,7 @@ fun NavBar(current: String, onNav: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            "CTG PLAY",
+            "Fliz",
             color = Accent,
             fontWeight = FontWeight.Bold,
             fontSize = 20.sp,
@@ -172,6 +173,34 @@ fun NavBar(current: String, onNav: (String) -> Unit) {
     }
 }
 
+/**
+ * TV focus marker that is easy to see from the couch: a soft gold halo plus a solid gold ring, drawn just outside the
+ * element (so apply it before .clip). Draws nothing while the element is not focused.
+ */
+fun Modifier.focusGlow(focused: Boolean, corner: Dp = 8.dp): Modifier =
+    if (!focused) this else this.drawBehind {
+        val r = corner.toPx()
+        val halo = 12.dp.toPx()
+        val steps = 4
+        for (i in 0 until steps) {
+            val grow = halo * (steps - i) / steps
+            drawRoundRect(
+                color = Accent.copy(alpha = 0.10f + 0.07f * i),
+                topLeft = androidx.compose.ui.geometry.Offset(-grow, -grow),
+                size = androidx.compose.ui.geometry.Size(size.width + grow * 2, size.height + grow * 2),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + grow),
+            )
+        }
+        val ring = 3.dp.toPx()
+        drawRoundRect(
+            color = Accent,
+            topLeft = androidx.compose.ui.geometry.Offset(-ring / 2, -ring / 2),
+            size = androidx.compose.ui.geometry.Size(size.width + ring, size.height + ring),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + ring / 2),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = ring),
+        )
+    }
+
 @Composable
 fun NavTab(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -179,6 +208,7 @@ fun NavTab(label: String, selected: Boolean, onClick: () -> Unit) {
         label,
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused }
+            .focusGlow(focused, 20.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(if (focused) Color.White else if (selected) Color(0x33FFFFFF) else Color.Transparent)
             .clickable(onClick = onClick)
@@ -230,6 +260,7 @@ fun FocusButton(
     Box(
         modifier
             .onFocusChanged { focused = it.isFocused && enabled }
+            .focusGlow(focused, 8.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (!enabled) PanelHi.copy(alpha = 0.5f) else if (focused) Color.White else if (primary) Accent else PanelHi)
             .clickable(enabled = enabled, onClick = onClick)
@@ -251,6 +282,7 @@ fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .onFocusChanged { focused = it.isFocused }
+            .focusGlow(focused, 20.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(if (focused) Color.White else if (selected) Accent else PanelHi)
             .clickable(onClick = onClick)
@@ -279,6 +311,7 @@ fun FocusRow(
         modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
+            .focusGlow(focused, 8.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (focused) PanelHi else Panel)
             .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
@@ -324,6 +357,7 @@ fun FolderTile(
             .height(84.dp)
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
+            .focusGlow(focused, 12.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
@@ -390,6 +424,7 @@ fun PosterCard(
             }
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
+            .focusGlow(focused, 10.dp)
             .clip(CardShape)
             .then(if (focused) Modifier.border(3.dp, Color.White, CardShape) else Modifier) // no border layer while idle
             .clickable(onClick = onClick)

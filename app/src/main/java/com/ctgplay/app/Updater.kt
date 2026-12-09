@@ -47,7 +47,7 @@ object Updater {
     fun cleanup(c: Context) {
         try {
             dir(c).listFiles()?.forEach { f ->
-                val n = f.name.removePrefix("CtgPlay-").substringBefore('.').toIntOrNull()
+                val n = f.name.removePrefix("Fliz-").removePrefix("CtgPlay-").substringBefore('.').toIntOrNull()
                 if (n == null || n <= BuildConfig.VERSION_CODE || f.name.endsWith(".part")) f.delete()
             }
             File(c.cacheDir, "update").deleteRecursively()
@@ -77,12 +77,12 @@ object Updater {
         }
     }
 
-    /** No hourly limit here: /releases/latest redirects to /releases/tag/<tag>, and the APK is always named CtgPlay.apk. */
+    /** No hourly limit here: /releases/latest redirects to /releases/tag/<tag>, and the APK is always named Fliz.apk (CtgPlay.apk is published too, for older installs). */
     private fun viaWeb(): Release? {
         get("https://github.com/$REPO/releases/latest").use { r ->
             val tag = r.request.url.encodedPath.substringAfter("/releases/tag/", "")
             if (!r.isSuccessful || tag.isEmpty()) return null
-            return Release(tag, "https://github.com/$REPO/releases/download/$tag/CtgPlay.apk", 0L)
+            return Release(tag, "https://github.com/$REPO/releases/download/$tag/Fliz.apk", 0L)
         }
     }
 
@@ -130,11 +130,11 @@ object Updater {
             c.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         }
         try {
-            val target = File(dir(c), "CtgPlay-$apkNumber.apk")
+            val target = File(dir(c), "Fliz-$apkNumber.apk")
             val have = target.exists() && (apkSize <= 0 || target.length() == apkSize)
             if (!have) {
                 withContext(Dispatchers.IO) {
-                    val part = File(dir(c), "CtgPlay-$apkNumber.apk.part")
+                    val part = File(dir(c), "Fliz-$apkNumber.apk.part")
                     get(url).use { r ->
                         if (!r.isSuccessful) throw IllegalStateException("Download failed (${r.code})")
                         val total = r.body!!.contentLength()
@@ -272,7 +272,7 @@ class AppUpdatedReceiver : BroadcastReceiver() {
             }
             val pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("CTG Play was updated")
+                .setContentTitle("Fliz was updated")
                 .setContentText("Tap to open it")
                 .setContentIntent(pi)
                 .setFullScreenIntent(pi, true)

@@ -223,7 +223,7 @@ fun PhoneHero(movie: Movie?, tip: Boolean, onOpen: (Movie) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (movie == null) {
-                Text("Welcome to CTG Play", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Welcome to Fliz", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (tip) "Add a free TMDB key in Settings for posters and descriptions."
                     else "Search or open the Library to start watching.",

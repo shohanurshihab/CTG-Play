@@ -112,6 +112,12 @@ class PlayerActivity : Activity() {
     private var swiped = false
     private var volF = -1f
     private var pinching = false
+    /** Software (FFmpeg) decoding switched on for this viewing only, because a track could not be played by the hardware. */
+    private var sessionSoftAudio = false
+    private var sessionSoftVideo = false
+    private var restarting = false
+    private var savedTrackParams: androidx.media3.common.TrackSelectionParameters? = null
+    private var swButton: android.widget.ImageView? = null
     private var zoomScale = 1f
     private val clearPinch = Runnable { pinching = false }
     /** Height of the status bar / camera notch area at the top, so portrait overlays start below it. */
@@ -129,6 +135,8 @@ class PlayerActivity : Activity() {
         rootView.addView(toolRow, toolRowLayoutParams())
         addIcon(toolRow, R.drawable.ic_cc, "Subtitles and captions") { showSubtitlePicker() }
         addIcon(toolRow, R.drawable.ic_tune, "Audio track") { showAudioPicker() }
+        swButton = addIcon(toolRow, R.drawable.ic_chip, "Software helper") { toggleSoftHelper() }
+        updateSoftButton()
         serverButton = addIcon(toolRow, R.drawable.ic_globe, "Choose server") { showServerPicker() }
         addIcon(toolRow, R.drawable.ic_rotate, "Rotate screen") { rotateScreen() }
         addIcon(toolRow, R.drawable.ic_cone, "Play in VLC") { openVlc() }
@@ -178,10 +186,17 @@ class PlayerActivity : Activity() {
             contentDescription = description
             setPadding(dp(9), dp(9), dp(9), dp(9))
             background = android.graphics.drawable.StateListDrawable().apply {
-                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(20).toFloat() }
-                addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61)))
+                fun box(c: Int, ring: Boolean = false) = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(c)
+                    cornerRadius = dp(20).toFloat()
+                    if (ring) setStroke(dp(3), Color.WHITE) // white ring around the gold: visible from across the room
+                }
+                addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61), true))
                 addState(intArrayOf(android.R.attr.state_pressed), box(Color.rgb(242, 179, 61)))
                 addState(intArrayOf(), box(Color.argb(170, 0, 0, 0)))
+            }
+            setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.2f else 1f).scaleY(if (hasFocus) 1.2f else 1f).setDuration(120).start()
             }
             setOnClickListener {
                 if (locked) return@setOnClickListener
@@ -208,7 +223,6 @@ class PlayerActivity : Activity() {
         items += "Skip forward 85 s" to { skip85() }
         items += "Volume" to { showVolumeControl() }
         if (canPip()) items += "Picture in picture" to { enterPip() }
-        items += "Decoder: " + (if (Store.softDecoders) "software helpers ON" else "hardware only") to { toggleDecoders() }
         items += "Open in external player" to { openExternal() }
         items += "Share video link" to { shareVideo() }
         AlertDialog.Builder(this)
@@ -235,9 +249,89 @@ class PlayerActivity : Activity() {
         hint(arrayOf("Landscape", "Portrait", "Auto-rotate")[rotation])
     }
 
-    private fun toggleDecoders() {
+    /** Manual override (kept from before): forces software audio + video for everything, and restarts at the same spot. */
+    private fun toggleSoftHelper() {
         Store.softDecoders = !Store.softDecoders
-        hint(if (Store.softDecoders) "Software decoders on. Reopen the video to apply." else "Hardware decoders only. Reopen the video to apply.")
+        if (!Store.softDecoders) {
+            sessionSoftAudio = false
+            sessionSoftVideo = false
+        }
+        updateSoftButton()
+        hint(if (Store.softDecoders) "Software helper ON (audio + video)" else "Software helper off - used only when a track needs it")
+        restartPlayer()
+    }
+
+    private fun updateSoftButton() {
+        val b = swButton ?: return
+        val on = Store.softDecoders
+        val auto = sessionSoftAudio || sessionSoftVideo
+        val gold = Color.rgb(242, 179, 61)
+        b.imageTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+            intArrayOf(Color.BLACK, if (on || auto) gold else Color.WHITE),
+        )
+        b.contentDescription = when {
+            on -> "Software helper: on for audio and video"
+            sessionSoftAudio && sessionSoftVideo -> "Software helper: on automatically for audio and video"
+            sessionSoftAudio -> "Software helper: on automatically for audio"
+            sessionSoftVideo -> "Software helper: on automatically for video"
+            else -> "Software helper: off, used only when needed"
+        }
+    }
+
+    /** Rebuilds the player (new renderers) and carries on at the same position with the same track choices. */
+    private fun restartPlayer() {
+        val p = player ?: return
+        if (restarting) return
+        restarting = true
+        val idx = p.currentMediaItemIndex
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        savedTrackParams = p.trackSelectionParameters
+        savePosition()
+        view.player = null
+        p.release()
+        player = null
+        start = idx
+        try {
+            startPlayback(idx, pos)
+        } finally {
+            restarting = false
+        }
+    }
+
+    /** Which kind of track a decoder failure is about; null when the error does not say. */
+    private fun failedTrackIsAudio(e: PlaybackException): Boolean? {
+        val mime = (e as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
+        return when {
+            mime != null && MimeTypes.isAudio(mime) -> true
+            mime != null && MimeTypes.isVideo(mime) -> false
+            e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED -> true
+            else -> null
+        }
+    }
+
+    /** Turns software decoding on for one kind of track, once per viewing. False when it is already on (no retry loops). */
+    private fun enableSoftFor(audio: Boolean): Boolean {
+        if (Store.softDecoders) return false
+        if (audio && !sessionSoftAudio) { sessionSoftAudio = true; return true }
+        if (!audio && !sessionSoftVideo) { sessionSoftVideo = true; return true }
+        return false
+    }
+
+    /** A decoder failure: retry once with the FFmpeg decoder for just the track that failed. */
+    private fun tryAutoSoftFallback(e: PlaybackException): Boolean {
+        val decoderProblem = e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        if (!decoderProblem || player == null) return false
+        val audio = failedTrackIsAudio(e)
+        val enabled = if (audio != null) enableSoftFor(audio) else (enableSoftFor(true) || enableSoftFor(false))
+        if (!enabled) return false
+        updateSoftButton()
+        hint("Switching to software decoding for this video")
+        handler.post { restartPlayer() } // never release the player from inside its own callback
+        return true
     }
 
     /** Portrait: title just below the camera notch / status bar, the tool row below the title. Landscape: unchanged. */
@@ -452,12 +546,20 @@ class PlayerActivity : Activity() {
             textSize = 20f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Color.argb(170, 0, 0, 0))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun oval(c: Int, ring: Boolean = false) = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(c)
+                    if (ring) setStroke(dp(3), Color.WHITE)
+                }
+                addState(intArrayOf(android.R.attr.state_focused), oval(Color.rgb(242, 179, 61), true))
+                addState(intArrayOf(), oval(Color.argb(170, 0, 0, 0)))
             }
             isFocusable = true
             isClickable = true
+            setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.2f else 1f).scaleY(if (hasFocus) 1.2f else 1f).setDuration(120).start()
+            }
             setOnClickListener {
                 locked = !locked
                 updateLockButton()
@@ -834,14 +936,16 @@ class PlayerActivity : Activity() {
 
     /** Hardware decoders first; FFmpeg software decoders (AC3, DTS, TrueHD, HEVC, AV1, VP9...) as a fallback when enabled. */
     private fun makeRenderers(): DefaultRenderersFactory {
-        val f: DefaultRenderersFactory = if (Store.softDecoders) {
-            io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this)
-        } else DefaultRenderersFactory(this)
+        val audio = Store.softDecoders || sessionSoftAudio
+        val video = Store.softDecoders || sessionSoftVideo
+        // Hardware only by default. FFmpeg is added per kind of track, so e.g. unsupported audio no longer drags the
+        // picture onto the software video decoder (which was what stuttered).
+        val f: DefaultRenderersFactory = if (audio || video) SelectiveFfmpegFactory(this, audio, video) else DefaultRenderersFactory(this)
         return f.setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
     }
 
-    private fun startPlayback() {
+    private fun startPlayback(resumeIndex: Int? = null, resumePos: Long? = null) {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.UA)
             .setAllowCrossProtocolRedirects(true)
@@ -863,11 +967,26 @@ class PlayerActivity : Activity() {
 
         val items = buildMediaItems(urls, subs)
 
-        val startIdx = start.coerceIn(0, items.size - 1)
-        p.setMediaItems(items, startIdx, Store.getPos(urls[startIdx]))
+        val startIdx = (resumeIndex ?: start).coerceIn(0, items.size - 1)
+        p.setMediaItems(items, startIdx, resumePos ?: Store.getPos(urls[startIdx]))
+        savedTrackParams?.let { p.trackSelectionParameters = it } // keep the chosen audio / subtitle tracks after a restart
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                if (tryAutoSoftFallback(error)) return
                 showError(error)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // Video plays but no audio: no audio track is playable by the hardware decoders. Use FFmpeg for audio only.
+                if (Store.softDecoders || sessionSoftAudio) return
+                val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it, true) } }) {
+                    if (enableSoftFor(true)) {
+                        updateSoftButton()
+                        hint("Switching audio to software decoding")
+                        handler.post { restartPlayer() }
+                    }
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -964,7 +1083,7 @@ class PlayerActivity : Activity() {
             .setTitle("Can't play this file")
             .setMessage(
                 "${e.errorCodeName}\n\nThis device may not support the video or audio format. " +
-                    (if (Store.softDecoders) "" else "Turn on software decoders in Settings (or More > Decoder) and reopen the video. ") +
+                    (if (Store.softDecoders) "" else "Try the chip button in the player controls (software helper). ") +
                     "You can also try an external player such as VLC or MX Player."
             )
             .setPositiveButton("Open external player") { _, _ -> openExternal() }
@@ -1295,5 +1414,50 @@ class PlayerActivity : Activity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+}
+
+/**
+ * Hardware decoders first (the default factory); FFmpeg decoders are added only for the kinds of track asked for.
+ * nextlib's own factory is final and always adds both audio and video, so this adds just what is needed.
+ */
+@OptIn(UnstableApi::class)
+private class SelectiveFfmpegFactory(
+    context: Context,
+    private val audio: Boolean,
+    private val video: Boolean,
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        audioSink: androidx.media3.exoplayer.audio.AudioSink,
+        eventHandler: Handler,
+        eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+        out: ArrayList<androidx.media3.exoplayer.Renderer>,
+    ) {
+        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+        if (audio) out.add(io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
+    }
+
+    override fun buildVideoRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+        out: ArrayList<androidx.media3.exoplayer.Renderer>,
+    ) {
+        super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+        if (video) {
+            out.add(
+                io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer(
+                    allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                ),
+            )
+        }
     }
 }

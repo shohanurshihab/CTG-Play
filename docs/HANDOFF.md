@@ -1,4 +1,4 @@
-# CTG Play - hand-off notes for the next developer / agent
+# Fliz (formerly CTG Play) - hand-off notes for the next developer / agent
 
 Read README.md first for what the app does. This file is *why it is the way it is* and what is left to do.
 

@@ -31,7 +31,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CtgPlay-APK
+          name: Fliz-APK
           path: app/build/outputs/apk/debug/app-debug.apk
 
       # publish to Releases on main so the app can find and install updates by itself
@@ -40,5 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk CtgPlay.apk
-          gh release create "v1.0.${{ github.run_number }}" CtgPlay.apk --title "CtgPlay 1.0.${{ github.run_number }}" --notes "Automatic build" --latest
+          cp app/build/outputs/apk/debug/app-debug.apk Fliz.apk
+          # older installs download "CtgPlay.apk" in their fallback update path, so keep publishing that name too
+          cp Fliz.apk CtgPlay.apk
+          gh release create "v1.0.${{ github.run_number }}" Fliz.apk CtgPlay.apk --title "Fliz 1.0.${{ github.run_number }}" --notes "Automatic build" --latest
