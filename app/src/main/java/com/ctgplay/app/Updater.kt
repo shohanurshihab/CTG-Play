@@ -1,7 +1,10 @@
 package com.ctgplay.app
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -15,9 +18,10 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 
-/** Looks for a newer build in the GitHub Releases of the repo, downloads it and hands it to the system installer. */
+/** Looks for a newer build in the GitHub Releases of the repo, downloads it once, and installs it. */
 object Updater {
     private const val REPO = "shohanurshihab/ctg-play"
+    private const val ACTION = "com.ctgplay.app.INSTALL_RESULT"
 
     var status by mutableStateOf("")
         private set
@@ -27,8 +31,30 @@ object Updater {
     var available by mutableStateOf<String?>(null)
         private set
     private var apkUrl: String? = null
+    private var apkSize = 0L
+    private var apkNumber = 0
+
+    internal fun report(s: String) {
+        status = s
+        busy = false
+    }
 
     private fun get(url: String) = Net.client.newCall(Request.Builder().url(url).header("User-Agent", Net.UA).build()).execute()
+
+    private fun dir(c: Context) = File(c.filesDir, "update").apply { mkdirs() }
+
+    /** Deletes downloaded APKs that are the installed version or older (they are of no use any more). */
+    fun cleanup(c: Context) {
+        try {
+            dir(c).listFiles()?.forEach { f ->
+                val n = f.name.removePrefix("CtgPlay-").substringBefore('.').toIntOrNull()
+                if (n == null || n <= BuildConfig.VERSION_CODE || f.name.endsWith(".part")) f.delete()
+            }
+            File(c.cacheDir, "update").deleteRecursively()
+        } catch (e: Exception) {
+            // not important
+        }
+    }
 
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
         status = "Checking..."
@@ -40,12 +66,18 @@ object Updater {
                 val n = tag.substringAfterLast('.').toIntOrNull() ?: 0
                 val assets = j.optJSONArray("assets")
                 var url: String? = null
+                var size = 0L
                 if (assets != null) for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) url = a.optString("browser_download_url")
+                    if (a.optString("name").endsWith(".apk")) {
+                        url = a.optString("browser_download_url")
+                        size = a.optLong("size")
+                    }
                 }
                 if (n > BuildConfig.VERSION_CODE && url != null) {
                     apkUrl = url
+                    apkSize = size
+                    apkNumber = n
                     available = tag.removePrefix("v")
                     status = "Version ${available} is available"
                     true
@@ -61,52 +93,110 @@ object Updater {
         }
     }
 
-    /** Downloads the APK and opens the system installer. Returns false if Android still needs the "install unknown apps" permission. */
+    /** Downloads the APK (only if it isn't already saved) and hands it to the system installer. */
     suspend fun install(c: Context) {
         val url = apkUrl ?: return
         busy = true
         try {
-            val f = withContext(Dispatchers.IO) {
-                val dir = File(c.cacheDir, "update").apply { mkdirs() }
-                val out = File(dir, "CtgPlay.apk")
-                get(url).use { r ->
-                    if (!r.isSuccessful) throw IllegalStateException("Download failed (${r.code})")
-                    val total = r.body!!.contentLength()
-                    var done = 0L
-                    r.body!!.byteStream().use { input ->
-                        out.outputStream().use { o ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                o.write(buf, 0, n)
-                                done += n
-                                if (total > 0) status = "Downloading... ${done * 100 / total}%"
+            val target = File(dir(c), "CtgPlay-$apkNumber.apk")
+            val have = target.exists() && (apkSize <= 0 || target.length() == apkSize)
+            if (!have) {
+                withContext(Dispatchers.IO) {
+                    val part = File(dir(c), "CtgPlay-$apkNumber.apk.part")
+                    get(url).use { r ->
+                        if (!r.isSuccessful) throw IllegalStateException("Download failed (${r.code})")
+                        val total = r.body!!.contentLength()
+                        var done = 0L
+                        r.body!!.byteStream().use { input ->
+                            part.outputStream().use { o ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n)
+                                    done += n
+                                    if (total > 0) status = "Downloading... ${done * 100 / total}%"
+                                }
                             }
                         }
                     }
+                    if (apkSize > 0 && part.length() != apkSize) {
+                        part.delete()
+                        throw IllegalStateException("Download was incomplete, try again")
+                    }
+                    target.delete()
+                    part.renameTo(target)
                 }
-                out
+            } else {
+                status = "Using the file already downloaded"
             }
             if (Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
-                status = "Allow \"Install unknown apps\" for CtgPlay, then press Update again"
+                status = "Allow \"Install unknown apps\" for this app, come back and press Update again"
+                busy = false
                 c.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
                 return
             }
-            val uri = FileProvider.getUriForFile(c, "${c.packageName}.files", f)
-            c.startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            status = "Installer opened"
+            status = "Installing..."
+            try {
+                withContext(Dispatchers.IO) { session(c, target) }
+            } catch (e: Exception) {
+                // fall back to the plain installer screen
+                val uri = FileProvider.getUriForFile(c, "${c.packageName}.files", target)
+                c.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                status = "Installer opened"
+                busy = false
+            }
         } catch (e: Exception) {
             status = "Update failed: " + (e.message ?: "unknown error")
-        } finally {
             busy = false
+        }
+    }
+
+    /** Installs through PackageInstaller so Android reports back what happened. */
+    private fun session(c: Context, apk: File) {
+        val pi = c.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        val id = pi.createSession(params)
+        pi.openSession(id).use { s ->
+            apk.inputStream().use { input ->
+                s.openWrite("app", 0, apk.length()).use { out ->
+                    input.copyTo(out)
+                    s.fsync(out)
+                }
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pending = PendingIntent.getBroadcast(c, id, Intent(c, InstallReceiver::class.java).setAction(ACTION), flags)
+            s.commit(pending.intentSender)
+        }
+    }
+}
+
+/** Receives the installer's progress: asks the user to confirm, or reports success / the error. */
+class InstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (val st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(confirm)
+                    Updater.report("Confirm the install on the screen that opened")
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> Updater.report("Updated")
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "code $st"
+                Updater.report("Install failed: $msg")
+            }
         }
     }
 }

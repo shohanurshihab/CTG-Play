@@ -88,7 +88,7 @@ class PlayerActivity : Activity() {
     private var locked = false
     private var servers: List<ServerOption> = emptyList()
     private var serverIndex = 0
-    private var serverButton: TextView? = null
+    private var serverButton: View? = null
     private val uploadedSubs = mutableMapOf<String, SubtitleFile>()
     private val handler = Handler(Looper.getMainLooper())
     private val hideLockButton = Runnable { lockButton.animate().alpha(0f).setDuration(450).start() }
@@ -121,11 +121,44 @@ class PlayerActivity : Activity() {
             },
         )
         val extra = toolRow
-        addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
-        addControl(extra, "Audio track", "Audio") { showAudioPicker() }
-        serverButton = addControl(extra, "Choose server", "Server") { showServerPicker() }
-        addControl(extra, "Rotate screen", "Rotate") { rotateScreen() }
-        addControl(extra, "More options", "More") { showMoreMenu() }
+        addIcon(extra, R.drawable.ic_cc, "Subtitles and captions") { showSubtitlePicker() }
+        addIcon(extra, R.drawable.ic_tune, "Audio track") { showAudioPicker() }
+        serverButton = addIcon(extra, R.drawable.ic_globe, "Choose server") { showServerPicker() }
+        addIcon(extra, R.drawable.ic_rotate, "Rotate screen") { rotateScreen() }
+        addIcon(extra, R.drawable.ic_cone, "Play in VLC") { openVlc() }
+        addIcon(extra, R.drawable.ic_more, "More options") { showMoreMenu() }
+    }
+
+    private fun addIcon(parent: LinearLayout, icon: Int, description: String, action: () -> Unit): android.widget.ImageView =
+        android.widget.ImageView(this).apply {
+            setImageResource(icon)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            isFocusable = true
+            isClickable = true
+            contentDescription = description
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(22).toFloat() }
+                addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61)))
+                addState(intArrayOf(android.R.attr.state_pressed), box(Color.rgb(242, 179, 61)))
+                addState(intArrayOf(), box(Color.argb(170, 0, 0, 0)))
+            }
+            setOnClickListener {
+                if (locked) return@setOnClickListener
+                view.showController()
+                action()
+            }
+            parent.addView(this, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+
+    private fun openVlc() {
+        val url = urls.getOrNull(player?.currentMediaItemIndex ?: start) ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*").setPackage("org.videolan.vlc"))
+        } catch (e: Exception) {
+            hint("VLC is not installed. Pick another player.")
+            openExternal()
+        }
     }
 
     private fun showMoreMenu() {
@@ -167,33 +200,31 @@ class PlayerActivity : Activity() {
         hint(if (Store.softDecoders) "Software decoders on. Reopen the video to apply." else "Hardware decoders only. Reopen the video to apply.")
     }
 
-    private fun addControl(parent: LinearLayout, description: String, label: String, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            isFocusable = true
-            isClickable = true
-            minWidth = dp(64)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            textSize = 14f
-            contentDescription = description
-            background = android.graphics.drawable.StateListDrawable().apply {
-                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(10).toFloat() }
-                addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61)))
-                addState(intArrayOf(android.R.attr.state_pressed), box(Color.rgb(242, 179, 61)))
-                addState(intArrayOf(), box(Color.argb(170, 0, 0, 0)))
-            }
-            setOnClickListener {
-                if (locked) return@setOnClickListener
-                view.showController()
-                action()
-            }
-            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                setMargins(dp(4), 0, dp(4), 0)
-            })
+    /** Full screen: hides the status and navigation bars; swiping from the edge shows them for a moment. */
+    private fun goImmersive() {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
         }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) goImmersive()
+    }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -482,6 +513,7 @@ class PlayerActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         setContentView(rootView)
+        goImmersive()
         addOverlays()
         addPlayerControls()
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press

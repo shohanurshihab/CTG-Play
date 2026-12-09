@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,13 +94,46 @@ private fun enqueueDownload(ctx: Context, v: DirEntry) {
 
 /** Options for one video file: play, play with another app, share details, copy link, save. */
 @Composable
-private fun FileMenu(movie: Movie, v: DirEntry, index: Int, folder: Folder, onDismiss: () -> Unit) {
+private fun FileMenu(movie: Movie, meta: Meta?, v: DirEntry, index: Int, folder: Folder, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
+    var showInfo by remember { mutableStateOf(false) }
     val details = listOfNotNull(
         Names.baseName(v.name),
         fmtSize(v.size).takeIf { it.isNotEmpty() },
         Uri.parse(v.url).host,
     ).joinToString("  •  ")
+    if (showInfo) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showInfo = false }) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Panel)
+                    .padding(18.dp)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(meta?.title ?: movie.title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val line = listOfNotNull(
+                    (meta?.date ?: movie.year)?.takeIf { it.isNotBlank() },
+                    meta?.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+                    meta?.genres,
+                    if (movie.tv) "Series" else "Movie",
+                ).joinToString("  •  ")
+                if (line.isNotEmpty()) Text(line, color = Dim, fontSize = 14.sp)
+                meta?.overview?.let { Text(it, fontSize = 14.sp) }
+                Text("File", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                Text(v.name, fontSize = 13.sp)
+                val info = listOfNotNull(
+                    fmtSize(v.size).takeIf { it.isNotEmpty() }?.let { "Size: $it" },
+                    v.modified.takeIf { it > 0 }?.let { "Added: " + java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(it)) },
+                    "Format: " + Names.ext(v.name).uppercase(),
+                    Uri.parse(v.url).host?.let { "Server: $it" },
+                )
+                info.forEach { Text(it, color = Dim, fontSize = 13.sp) }
+                FocusButton("Close", Modifier.fillMaxWidth().padding(top = 8.dp)) { showInfo = false }
+            }
+        }
+    }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier
@@ -126,11 +160,12 @@ private fun FileMenu(movie: Movie, v: DirEntry, index: Int, folder: Folder, onDi
                     Toast.makeText(ctx, "No other player installed", Toast.LENGTH_LONG).show()
                 }
             }
-            FocusButton("Share details", Modifier.fillMaxWidth()) {
+            FocusButton("Details", Modifier.fillMaxWidth()) { showInfo = true }
+            FocusButton("Share link", Modifier.fillMaxWidth()) {
                 onDismiss()
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, movie.title)
-                    .putExtra(Intent.EXTRA_TEXT, movie.title + "\n" + details + "\n" + v.url)
+                    .putExtra(Intent.EXTRA_TEXT, v.url)
                 ctx.startActivity(Intent.createChooser(send, "Share"))
             }
             FocusButton("Copy link", Modifier.fillMaxWidth()) {
@@ -186,7 +221,7 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
     val playFocus = remember { FocusRequester() }
     var menu by remember(movie.url) { mutableStateOf<Triple<DirEntry, Int, Folder>?>(null) }
     menu?.let { (v, i, f) ->
-        FileMenu(movie.copy(serverUrls = (listOf(movie.url) + movie.serverUrls).distinct()), v, i, f) { menu = null }
+        FileMenu(movie.copy(serverUrls = (listOf(movie.url) + movie.serverUrls).distinct()), meta, v, i, f) { menu = null }
     }
 
     LaunchedEffect(movie.url) {

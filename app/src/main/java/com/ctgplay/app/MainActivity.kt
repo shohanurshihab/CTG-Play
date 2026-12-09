@@ -38,7 +38,10 @@ class MainActivity : ComponentActivity() {
 
         Indexer.startIfNeeded()
         IndexWorker.schedule(this)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { Updater.check() }
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            Updater.cleanup(this@MainActivity)
+            Updater.check()
+        }
 
         setContent {
             MaterialTheme(
@@ -50,6 +53,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     App(onExit = { finish() })
+                    UpdatePrompt()
                 }
             }
         }

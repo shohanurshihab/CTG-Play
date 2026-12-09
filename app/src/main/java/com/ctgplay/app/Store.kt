@@ -55,6 +55,13 @@ object Store {
             sp.edit().putBoolean("softdec", v).apply()
         }
 
+    /** Update version the user chose to skip. */
+    var skippedUpdate: String
+        get() = sp.getString("skipupd", "") ?: ""
+        set(v) {
+            sp.edit().putString("skipupd", v).apply()
+        }
+
     // ---- Recent searches ----
     fun searches(): List<String> {
         val s = sp.getString("searches", null) ?: return emptyList()
