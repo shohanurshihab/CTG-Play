@@ -275,7 +275,7 @@ fun MovieRow(title: String, movies: List<Movie>, memKey: String, showProgress: B
             contentPadding = PaddingValues(horizontal = Pad, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(if (Device.tv) 14.dp else 10.dp),
         ) {
-            items(movies, key = { it.url }) { m ->
+            items(movies, key = { it.url }, contentType = { "poster" }) { m ->
                 PosterCard(
                     m,
                     modifier = Modifier.width(PosterW),

@@ -43,6 +43,13 @@ object Store {
             sp.edit().putBoolean("subs", v).apply()
         }
 
+    /** How far the "Skip intro" button jumps, in seconds (files carry no intro markers, so this is a fixed jump). */
+    var introSeconds: Int
+        get() = sp.getInt("intro", 85)
+        set(v) {
+            sp.edit().putInt("intro", v).apply()
+        }
+
     var autoNext: Boolean
         get() = sp.getBoolean("autonext", true)
         set(v) {

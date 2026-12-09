@@ -348,6 +348,8 @@ fun FolderTile(
 
 // ---------------------------------------------------------------- posters and hero
 
+private val CardShape = RoundedCornerShape(10.dp)
+
 @Composable
 fun PosterCard(
     movie: Movie,
@@ -388,8 +390,8 @@ fun PosterCard(
             }
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(10.dp))
-            .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            .clip(CardShape)
+            .then(if (focused) Modifier.border(3.dp, Color.White, CardShape) else Modifier) // no border layer while idle
             .clickable(onClick = onClick)
     ) {
         Box(

@@ -11,6 +11,7 @@ import coil.Coil
 import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.memory.MemoryCache
+import coil.disk.DiskCache
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -32,6 +33,9 @@ class MainActivity : ComponentActivity() {
                 .allowRgb565(true)
                 .crossfade(false)
                 .okHttpClient(Net.client)
+                // posters are kept on disk, so scrolling back and later launches don't download them again
+                .diskCache { DiskCache.Builder().directory(cacheDir.resolve("img")).maxSizeBytes(150L * 1024 * 1024).build() }
+                .respectCacheHeaders(false)
                 .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (Device.tv) 0.15 else 0.25).build() }
                 .build()
         )

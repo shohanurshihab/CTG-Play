@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -191,6 +193,50 @@ fun LibraryScreen(
         if (sortNew) merged.sortedWith(compareByDescending<Movie> { MetaRepo.releaseKey(it, disk = false) }.thenByDescending { it.modified }) else merged
     }
 
+    // ---- genre / year / rating filters (use cached TMDB info; titles are looked up in the background)
+    var fGenre by remember(url) { mutableStateOf<String?>(null) }
+    var fDecade by remember(url) { mutableStateOf<String?>(null) }
+    var fRating by remember(url) { mutableStateOf(0.0) }
+    var showFilters by remember(url) { mutableStateOf(false) }
+    var loaded by remember(url) { mutableStateOf(0) }
+    val filtersActive = fGenre != null || fDecade != null || fRating > 0.0
+    LaunchedEffect(titles, showFilters, filtersActive) {
+        if (showFilters || filtersActive) {
+            var n = 0
+            for (m in titles) {
+                MetaRepo.get(m)
+                if (++n % 8 == 0) loaded = n
+            }
+            loaded = n
+        }
+    }
+    val shown = remember(titles, fGenre, fDecade, fRating, loaded) {
+        if (!filtersActive) titles else titles.filter { m ->
+            val meta = MetaRepo.peek(m)
+            val year = (meta?.date?.take(4) ?: m.year)?.toIntOrNull()
+            (fGenre == null || meta?.genres?.split(" • ")?.contains(fGenre) == true) &&
+                (fDecade == null || when (fDecade) {
+                    "2020s" -> year != null && year >= 2020
+                    "2010s" -> year != null && year in 2010..2019
+                    "2000s" -> year != null && year in 2000..2009
+                    else -> year != null && year < 2000
+                }) &&
+                (fRating <= 0.0 || (meta?.rating ?: 0.0) >= fRating)
+        }
+    }
+    if (showFilters) {
+        FiltersDialog(
+            genres = remember(titles, loaded) {
+                titles.mapNotNull { MetaRepo.peek(it)?.genres }.flatMap { it.split(" • ") }.filter { it.isNotBlank() }.distinct().sorted()
+            },
+            genre = fGenre, decade = fDecade, rating = fRating,
+            progress = "$loaded / ${titles.size}",
+            onGenre = { fGenre = it }, onDecade = { fDecade = it }, onRating = { fRating = it },
+            onReset = { fGenre = null; fDecade = null; fRating = 0.0 },
+            onDismiss = { showFilters = false },
+        )
+    }
+
     val controls: @Composable () -> Unit = {
         if (error != null) {
             FocusButton("Retry") { attempt++ }
@@ -200,6 +246,7 @@ fun LibraryScreen(
             Memory.saveLibraryFilter(url, Memory.LibraryFilter(query, sortNew))
         }
         if (titles.isNotEmpty()) {
+            FocusButton(if (filtersActive) "Filters •" else "Filters") { showFilters = true }
             FocusButton(if (added) "Added to Home" else "Add to Home") {
                 Store.addRoot(Root(rowName, url))
                 added = true
@@ -294,8 +341,13 @@ fun LibraryScreen(
                     }
                 }
             }
+            filtersActive && shown.isEmpty() -> Text(
+                "No titles match these filters yet. Info is still being loaded for the rest ($loaded / ${titles.size}).",
+                color = Dim,
+                modifier = Modifier.padding(horizontal = Pad, vertical = 16.dp),
+            )
             else -> PosterGrid(
-                movies = titles,
+                movies = shown,
                 state = gridState,
                 screenKey = screenKey,
                 restoreUrl = restoreUrl,
@@ -316,6 +368,52 @@ fun LibraryScreen(
                     }
                 },
             )
+        }
+    }
+}
+
+/** Genre / year / rating chooser for the Library. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FiltersDialog(
+    genres: List<String>,
+    genre: String?, decade: String?, rating: Double,
+    progress: String,
+    onGenre: (String?) -> Unit, onDecade: (String?) -> Unit, onRating: (Double) -> Unit,
+    onReset: () -> Unit, onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                .background(Panel)
+                .padding(18.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Filters", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Uses TMDB info, which loads in the background ($progress done).", color = Dim, fontSize = 12.sp)
+            Text("Genre", fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Chip("Any", genre == null) { onGenre(null) }
+                genres.forEach { g -> Chip(g, genre == g) { onGenre(if (genre == g) null else g) } }
+            }
+            Text("Year", fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Any", decade == null) { onDecade(null) }
+                listOf("2020s", "2010s", "2000s", "Older").forEach { d -> Chip(d, decade == d) { onDecade(if (decade == d) null else d) } }
+            }
+            Text("Rating", fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0.0 to "Any", 6.0 to "6+", 7.0 to "7+", 8.0 to "8+").forEach { (v, l) -> Chip(l, rating == v) { onRating(v) } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FocusButton("Reset") { onReset() }
+                FocusButton("Done", primary = true) { onDismiss() }
+            }
         }
     }
 }

@@ -224,6 +224,9 @@ object MetaRepo {
     }
 
     /** Release date (yyyy-mm-dd) from cached TMDB data, else the year from the title, else empty. Never goes online. */
+    /** Cached info for a title if it is already in memory (never goes to disk or the network). */
+    fun peek(m: Movie): Meta? = mem[stableCacheKey(m)]?.takeIf { it.found }
+
     fun releaseKey(m: Movie, disk: Boolean = true): String {
         val key = stableCacheKey(m)
         val meta = mem[key] ?: (if (disk) Store.getMeta(key) else null)

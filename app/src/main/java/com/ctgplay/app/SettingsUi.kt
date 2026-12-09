@@ -76,6 +76,11 @@ fun SettingsScreen() {
                 "Software video can be slow on weak TVs. Applies the next time you open a video.",
             color = Dim, fontSize = 13.sp,
         )
+        var intro by remember { mutableStateOf(Store.introSeconds) }
+        FocusButton("Skip intro button jumps: $intro s") {
+            intro = when (intro) { 60 -> 85; 85 -> 90; 90 -> 120; else -> 60 }
+            Store.introSeconds = intro
+        }
         FocusButton("Play next episode automatically: " + (if (autoNext) "ON" else "OFF")) {
             autoNext = !autoNext
             Store.autoNext = autoNext

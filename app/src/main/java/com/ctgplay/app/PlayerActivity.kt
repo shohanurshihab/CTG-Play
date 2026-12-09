@@ -74,6 +74,11 @@ class PlayerActivity : Activity() {
     private lateinit var lockButton: TextView
     private lateinit var titleOverlay: TextView
     private lateinit var toolRow: LinearLayout
+    private lateinit var skipIntroBtn: TextView
+    private lateinit var nextCard: LinearLayout
+    private lateinit var nextText: TextView
+    private val introDone = HashSet<Int>()
+    private val nextCancelled = HashSet<Int>()
     private lateinit var adjustmentPanel: LinearLayout
     private lateinit var adjustmentLabel: TextView
     private lateinit var adjustmentSlider: ProgressBar
@@ -261,6 +266,99 @@ class PlayerActivity : Activity() {
     }
 
     /** Moves the portrait tool row to follow the title (which can be one to three lines). */
+    /** "Skip intro" and the next-episode countdown card, bottom right above the controls. */
+    private fun addAssistViews() {
+        fun pill(text: String, accent: Boolean) = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(if (accent) Color.BLACK else Color.WHITE)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isFocusable = true
+            isClickable = true
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (accent) Color.rgb(242, 179, 61) else Color.argb(200, 30, 30, 30))
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        skipIntroBtn = pill("Skip intro  ⏭", true).apply {
+            visibility = View.GONE
+            setOnClickListener {
+                val p = player ?: return@setOnClickListener
+                introDone += p.currentMediaItemIndex
+                p.seekTo(p.currentPosition + Store.introSeconds * 1000L)
+                visibility = View.GONE
+            }
+        }
+        nextText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+        }
+        val playNow = pill("Play now", true).apply {
+            setOnClickListener {
+                nextCard.visibility = View.GONE
+                player?.seekToNextMediaItem()
+            }
+        }
+        val cancel = pill("Cancel", false).apply {
+            setOnClickListener {
+                val p = player ?: return@setOnClickListener
+                nextCancelled += p.currentMediaItemIndex
+                p.setPauseAtEndOfMediaItems(true) // stay on this episode when it ends
+                nextCard.visibility = View.GONE
+            }
+        }
+        nextCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.argb(215, 15, 15, 15))
+                cornerRadius = dp(12).toFloat()
+            }
+            visibility = View.GONE
+            addView(nextText)
+            addView(LinearLayout(this@PlayerActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(playNow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, dp(8), dp(6), 0) })
+                addView(cancel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(6), dp(8), 0, 0) })
+            })
+        }
+        val box = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+        box.setMargins(0, 0, dp(18), dp(120))
+        rootView.addView(skipIntroBtn, box)
+        rootView.addView(nextCard, FrameLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(18), dp(120)) })
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            updateAssists()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun updateAssists() {
+        val p = player ?: return
+        if (!::skipIntroBtn.isInitialized) return
+        val idx = p.currentMediaItemIndex
+        val pos = p.currentPosition
+        val dur = p.duration
+        val series = urls.size > 1
+        // intro: only for episodes, in the first minutes
+        skipIntroBtn.visibility =
+            if (!locked && series && idx !in introDone && pos in 4_000L..240_000L && p.isPlaying) View.VISIBLE else View.GONE
+        // next episode: counts down over the last 10 seconds
+        val remain = if (dur > 0 && dur != C.TIME_UNSET) dur - pos else Long.MAX_VALUE
+        val show = !locked && Store.autoNext && p.hasNextMediaItem() && idx !in nextCancelled && remain in 1L..10_000L
+        if (show) {
+            val nextName = names.getOrNull(idx + 1).orEmpty()
+            nextText.text = "Next episode in ${(remain + 999) / 1000} s\n" + nextName
+            nextCard.visibility = View.VISIBLE
+        } else {
+            nextCard.visibility = View.GONE
+        }
+    }
+
     private fun placeToolRow() {
         if (!::toolRow.isInitialized) return
         if (resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT) return
@@ -596,6 +694,7 @@ class PlayerActivity : Activity() {
         goImmersive()
         addOverlays()
         addPlayerControls()
+        addAssistViews()
         restyleToolRow()
         applyOverlayLayout()
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
@@ -776,6 +875,8 @@ class PlayerActivity : Activity() {
                     lastId?.let { Store.setDone(it, true) } // previous episode finished
                 }
                 lastId = mediaItem?.mediaId
+                player?.setPauseAtEndOfMediaItems(!Store.autoNext) // a cancelled countdown only applies to the episode it was pressed on
+                if (::nextCard.isInitialized) nextCard.visibility = View.GONE
                 val idx = player?.currentMediaItemIndex ?: 0
                 showTitle(idx)
                 zoomScale = 1f
@@ -785,6 +886,8 @@ class PlayerActivity : Activity() {
         })
         p.prepare()
         p.playWhenReady = true
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 1000)
 
         view.player = p
         player = p
@@ -840,6 +943,7 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        handler.removeCallbacks(tick)
         savePosition()
         player?.let { start = it.currentMediaItemIndex }
         if (::view.isInitialized) view.player = null

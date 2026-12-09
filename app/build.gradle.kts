@@ -44,6 +44,11 @@ android {
             signingConfig = signingConfigs.getByName("fixed")
             // a debuggable build runs noticeably slower (no ahead-of-time optimisation); this is what users install
             isDebuggable = false
+            // R8: drops unused library code and resources (smaller APK, quicker start). Names are kept (-dontobfuscate)
+            // so nothing that looks things up by name can break; see app/proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
         }
     }
 
