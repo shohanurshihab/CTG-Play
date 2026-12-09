@@ -82,7 +82,14 @@ object Updater {
         get("https://github.com/$REPO/releases/latest").use { r ->
             val tag = r.request.url.encodedPath.substringAfter("/releases/tag/", "")
             if (!r.isSuccessful || tag.isEmpty()) return null
-            return Release(tag, "https://github.com/$REPO/releases/download/$tag/Fliz.apk", 0L)
+            // The release carries Fliz.apk; releases made before the rename only have CtgPlay.apk.
+            val fliz = "https://github.com/$REPO/releases/download/$tag/Fliz.apk"
+            val exists = try {
+                Net.client.newCall(Request.Builder().url(fliz).head().header("User-Agent", Net.UA).build()).execute().use { it.isSuccessful }
+            } catch (e: Exception) {
+                false
+            }
+            return Release(tag, if (exists) fliz else "https://github.com/$REPO/releases/download/$tag/CtgPlay.apk", 0L)
         }
     }
 
