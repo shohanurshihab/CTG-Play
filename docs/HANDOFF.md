@@ -75,6 +75,32 @@ Read README.md first for what the app does. This file is *why it is the way it i
 - **Built-in TMDB key** is XOR + Base64 in `Store.defaultKey()` (obfuscation only, not security). It was missing earlier
   because the key only came from the GitHub secret `TMDB_API_KEY`, which was never set.
 
+## Session 3 changes (branch `fix/perf-player-update-search`) - NOT yet compiled or tested
+Written without an Android SDK, so the first CI run and a test on the real TV are the real check.
+- **Launch lag root cause:** Home "Latest releases" and the empty Search view did `items.sortedByDescending { MetaRepo.releaseKey(it) }`;
+  `releaseKey` defaulted to reading the per-title meta file from disk, once per sort comparison (over 1M file reads for 40k
+  titles). Now `Indexer.latest(n)` computes each key once from memory only (`disk = false`) and caches the result per index.
+  Never sort the whole index with a disk-backed selector again.
+- **Rows:** `HomeRows` saves TMDB candidate lists to `filesDir/rows/` (12 h; an old copy is used if TMDB fails). The cache key is
+  `tv|title`, not the request text (that contains today's date). At most 2 list downloads run at once. `CategoryRow` and the
+  Latest row keep their previous list while refreshing instead of `produceState` resetting to empty on every index revision.
+- **Index load** no longer re-dedupes (the saved file is already deduped).
+- **Search:** on TV it runs only when the keyboard's Search button is pressed (`submitted` state); on phone it waits 350 ms after
+  typing. All words must match (`Indexer.search(q, limit)`); limits 60 (TV) / 120 (phone).
+- **Update speed:** `ndk.abiFilters` = arm64-v8a + armeabi-v7a (the FFmpeg libs made the APK huge). Download state is only written
+  when the percent changes. The debug build type is now `isDebuggable = false` (faster runtime; same signing key).
+- **Update reopen:** Android kills the app during a self-update and does not relaunch it. `AppUpdatedReceiver`
+  (`MY_PACKAGE_REPLACED`) tries `startActivity`, and also posts a high-priority "Tap to open" notification with a full-screen
+  intent, because Android 10+ blocks background activity starts. Needs POST_NOTIFICATIONS on 13+ (requested on phones when
+  Install is pressed). Best effort: confirm on the real TV and phone.
+- **Player pinch:** `pinching` is set on `ACTION_POINTER_DOWN` (second finger) and cleared 150 ms after the last finger lifts; the
+  gesture detector gets a CANCEL so no brightness/volume swipe starts. Zoom range is now 0.5x-3x and snaps to 1x within 7%.
+- **Player portrait layout:** `topInset` (max of display cutout and status bar, from a window-insets listener) puts the title and
+  lock button below the notch; `placeToolRow()` puts the tool row under the title (follows 1-3 title lines) and the lock button.
+  Landscape is unchanged.
+- **Still open:** R8/minify (skipped, untestable here), moving the signing key and passwords from the public repo into GitHub
+  Secrets, and checking the new notification permission flow on a real device.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
@@ -94,7 +120,8 @@ Read README.md first for what the app does. This file is *why it is the way it i
 3. Web app: proxy usage reduction, Cloudflare Worker video range support, lite TV version.
 4. Possible polish: poster-less row skeletons, per-title genre data for the library, ABI filters to shrink the APK,
    rotating the picture itself (currently Rotate turns the screen: landscape -> portrait -> auto).
-5. Release hygiene: old releases signed with other/test keys pile up (v1.0.20-23 and similar); delete by hand from
+5. Verify and, if good, merge the session 3 branch above (build via workflow_dispatch on the branch first).
+6. Release hygiene: old releases signed with other/test keys pile up (v1.0.20-23 and similar); delete by hand from
    the GitHub Releases page since the agent sandbox can't do it (see "Agent-sandbox quirks" above).
 
 ## Timeline (condensed)
