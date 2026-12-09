@@ -116,8 +116,8 @@ class PlayerActivity : Activity() {
         }
         rootView.addView(
             toolRow,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, dp(14), dp(74), 0)
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(16), dp(72), 0)
             },
         )
         val extra = toolRow
@@ -136,9 +136,9 @@ class PlayerActivity : Activity() {
             isFocusable = true
             isClickable = true
             contentDescription = description
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(9), dp(9), dp(9), dp(9))
             background = android.graphics.drawable.StateListDrawable().apply {
-                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(22).toFloat() }
+                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(20).toFloat() }
                 addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61)))
                 addState(intArrayOf(android.R.attr.state_pressed), box(Color.rgb(242, 179, 61)))
                 addState(intArrayOf(), box(Color.argb(170, 0, 0, 0)))
@@ -148,7 +148,7 @@ class PlayerActivity : Activity() {
                 view.showController()
                 action()
             }
-            parent.addView(this, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), 0, dp(4), 0) })
+            parent.addView(this, LinearLayout.LayoutParams(dp(40), dp(40)).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
 
     private fun openVlc() {
@@ -198,6 +198,23 @@ class PlayerActivity : Activity() {
     private fun toggleDecoders() {
         Store.softDecoders = !Store.softDecoders
         hint(if (Store.softDecoders) "Software decoders on. Reopen the video to apply." else "Hardware decoders only. Reopen the video to apply.")
+    }
+
+    /** The title sits under the tool row in portrait (the row takes the whole width there) and beside it in landscape. */
+    private fun applyOverlayLayout() {
+        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        (titleOverlay.layoutParams as FrameLayout.LayoutParams).apply {
+            topMargin = if (portrait) dp(68) else dp(16)
+            leftMargin = if (portrait) dp(16) else dp(28)
+        }
+        titleOverlay.maxWidth = (resources.displayMetrics.widthPixels * (if (portrait) 0.85f else 0.42f)).toInt()
+        titleOverlay.requestLayout()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::titleOverlay.isInitialized) applyOverlayLayout()
+        goImmersive()
     }
 
     /** Full screen: hides the status and navigation bars; swiping from the edge shows them for a moment. */
@@ -290,8 +307,8 @@ class PlayerActivity : Activity() {
         }
         rootView.addView(
             lockButton,
-            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, dp(14), dp(22), 0)
+            FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(16), dp(20), 0)
             },
         )
         updateLockButton()
@@ -516,6 +533,7 @@ class PlayerActivity : Activity() {
         goImmersive()
         addOverlays()
         addPlayerControls()
+        applyOverlayLayout()
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
             toolRow.visibility = if (vis == View.VISIBLE) View.VISIBLE else View.GONE
