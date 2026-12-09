@@ -70,6 +70,38 @@ object Tmdb {
             ?: search(key, other, m.title, null)
     }
 
+    /** One entry of a TMDB list (trending / discover). */
+    data class Cand(val title: String, val year: String?, val date: String?)
+
+    /** Reads [pages] pages of a TMDB list endpoint. Empty on any problem. */
+    suspend fun list(key: String, path: String, tv: Boolean, params: Map<String, String>, pages: Int): List<Cand> =
+        withContext(Dispatchers.IO) {
+            val out = ArrayList<Cand>()
+            try {
+                for (page in 1..pages) {
+                    val b = HttpUrl.Builder().scheme("https").host("api.themoviedb.org")
+                        .addPathSegments(path).addQueryParameter("api_key", key)
+                        .addQueryParameter("page", page.toString()).addQueryParameter("include_adult", "false")
+                    params.forEach { (k, v) -> b.addQueryParameter(k, v) }
+                    Net.client.newCall(Request.Builder().url(b.build()).build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext out
+                        val a = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results") ?: return@withContext out
+                        for (i in 0 until a.length()) {
+                            val o = a.getJSONObject(i)
+                            val t = o.optString(if (tv) "name" else "title")
+                            val d = o.optString(if (tv) "first_air_date" else "release_date").takeIf { it.isNotBlank() }
+                            if (t.isNotBlank()) out.add(Cand(t, d?.take(4), d))
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // return what we have
+            }
+            out
+        }
+
     /** Top cast names for the details screen. Empty on any problem. */
     suspend fun cast(key: String, kind: String, id: Long): List<String> = withContext(Dispatchers.IO) {
         try {
@@ -170,6 +202,7 @@ object Tmdb {
             backdrop = s("backdrop_path")?.let { "https://image.tmdb.org/t/p/w780$it" },
             genres = genres,
             tmdbId = if (o.isNull("id")) null else o.getLong("id"),
+            date = s(if (tv) "first_air_date" else "release_date"),
         )
     }
 }
@@ -188,6 +221,13 @@ object MetaRepo {
         val kind = if (m.tv) "tv" else "movie"
         return m.tmdbId?.let { "tmdb:$kind:$it" }
             ?: "title:$kind:${Names.norm(m.title)}:${m.year.orEmpty()}"
+    }
+
+    /** Release date (yyyy-mm-dd) from cached TMDB data, else the year from the title, else empty. Never goes online. */
+    fun releaseKey(m: Movie, disk: Boolean = true): String {
+        val key = stableCacheKey(m)
+        val meta = mem[key] ?: (if (disk) Store.getMeta(key) else null)
+        return meta?.date ?: (m.year?.let { "$it-00-00" } ?: "")
     }
 
     suspend fun get(m: Movie): Meta? {

@@ -66,6 +66,16 @@ fun SettingsScreen() {
             subs = !subs
             Store.subsDefault = subs
         }
+        var soft by remember { mutableStateOf(Store.softDecoders) }
+        FocusButton("Software decoders (more formats): " + (if (soft) "ON" else "OFF")) {
+            soft = !soft
+            Store.softDecoders = soft
+        }
+        Text(
+            "Adds FFmpeg decoders for AC3, E-AC3, DTS, TrueHD, HEVC, VP9, AV1 and more when the device can't play them itself. " +
+                "Software video can be slow on weak TVs. Applies the next time you open a video.",
+            color = Dim, fontSize = 13.sp,
+        )
         FocusButton("Play next episode automatically: " + (if (autoNext) "ON" else "OFF")) {
             autoNext = !autoNext
             Store.autoNext = autoNext

@@ -87,8 +87,10 @@ data class Meta(
     val backdrop: String?,
     val genres: String?,
     val tmdbId: Long?,
+    val date: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
+        .put("date", date ?: JSONObject.NULL)
         .put("found", found)
         .put("title", title ?: JSONObject.NULL)
         .put("overview", overview ?: JSONObject.NULL)
@@ -112,6 +114,7 @@ data class Meta(
             str(o, "backdrop"),
             str(o, "genres"),
             if (o.isNull("tid")) null else o.getLong("tid"),
+            str(o, "date"),
         )
     }
 }

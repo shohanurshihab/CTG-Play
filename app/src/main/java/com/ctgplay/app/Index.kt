@@ -258,6 +258,21 @@ object Indexer {
                 chosen.copy(serverUrls = variants.flatMap { it.serverUrls }.distinct(), url = chosen.url)
             }
 
+    /** Library entries matching TMDB list entries (same title, same kind, year within 1), newest release first when [byDate]. */
+    fun matchRelease(cands: List<Tmdb.Cand>, tv: Boolean, byDate: Boolean): List<Movie> {
+        val map = snapshot().byNorm
+        val seen = HashSet<String>()
+        val out = ArrayList<Pair<String, Movie>>()
+        for (c in cands) {
+            val list = map[Names.norm(c.title)] ?: continue
+            val hit = list.firstOrNull { m ->
+                m.tv == tv && (c.year == null || m.year == null || kotlin.math.abs((m.year.toIntOrNull() ?: 0) - (c.year.toIntOrNull() ?: 0)) <= 1)
+            } ?: continue
+            if (seen.add(hit.url)) out.add((c.date ?: "") to hit)
+        }
+        return (if (byDate) out.sortedByDescending { it.first } else out).map { it.second }
+    }
+
     /** Library entries whose title equals one of [titles] (used for "More like this"). */
     fun matchTitles(titles: List<String>): List<Movie> {
         val map = snapshot().byNorm

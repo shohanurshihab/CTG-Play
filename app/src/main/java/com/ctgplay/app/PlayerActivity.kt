@@ -73,8 +73,6 @@ class PlayerActivity : Activity() {
     private lateinit var rootView: FrameLayout
     private lateinit var lockButton: TextView
     private lateinit var titleOverlay: TextView
-    private lateinit var toolPanel: LinearLayout
-    private lateinit var toolScroll: android.widget.ScrollView
     private lateinit var adjustmentPanel: LinearLayout
     private lateinit var adjustmentLabel: TextView
     private lateinit var adjustmentSlider: ProgressBar
@@ -109,35 +107,38 @@ class PlayerActivity : Activity() {
     private var volF = -1f
 
     private fun addPlayerControls() {
-        // all tools live in one vertical panel on the left; it shows and hides together with the controls
-        toolPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            setBackgroundColor(Color.argb(170, 0, 0, 0))
-        }
-        toolScroll = android.widget.ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            visibility = View.GONE
-            addView(toolPanel)
-        }
-        rootView.addView(
-            toolScroll,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                setMargins(dp(10), dp(84), 0, dp(96))
-            },
-        )
-        val basic = toolPanel
-        val extra = toolPanel
-        serverButton = addControl(basic, "Choose server", "Server") { showServerPicker() }
+        // one tidy row in the control bar: the everyday tools, plus a "More" menu for the rest
+        val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
         addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
         addControl(extra, "Audio track", "Audio") { showAudioPicker() }
-        addControl(extra, "Playback speed", "Speed") { showSpeedPicker() }
-        addControl(extra, "Picture fit", "Fit") { cycleFit() }
-        addControl(extra, "Skip 85 seconds", "+85 s") { skip85() }
-        if (canPip()) addControl(extra, "Picture in picture", "PiP") { enterPip() }
-        addControl(extra, "Open in external player", "External") { openExternal() }
-        addControl(extra, "Share video", "Share") { shareVideo() }
-        addControl(extra, "Volume", "Volume") { showVolumeControl() }
+        serverButton = addControl(extra, "Choose server", "Server") { showServerPicker() }
+        addControl(extra, "More options", "More") { showMoreMenu() }
+    }
+
+    private fun showMoreMenu() {
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        items += "Playback speed" to { showSpeedPicker() }
+        items += "Picture fit (fit / zoom / stretch)" to { cycleFit() }
+        items += "Skip forward 85 s" to { skip85() }
+        items += "Volume" to { showVolumeControl() }
+        if (canPip()) items += "Picture in picture" to { enterPip() }
+        items += "Decoder: " + (if (Store.softDecoders) "software helpers ON" else "hardware only") to { toggleDecoders() }
+        items += "Open in external player" to { openExternal() }
+        items += "Share video link" to { shareVideo() }
+        AlertDialog.Builder(this)
+            .setTitle("More")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setNegativeButton("Cancel", null)
+            .create()
+            .also { d ->
+                d.setOnDismissListener { if (!locked) view.showController() }
+                d.show()
+            }
+    }
+
+    private fun toggleDecoders() {
+        Store.softDecoders = !Store.softDecoders
+        hint(if (Store.softDecoders) "Software decoders on. Reopen the video to apply." else "Hardware decoders only. Reopen the video to apply.")
     }
 
     private fun addControl(parent: LinearLayout, description: String, label: String, action: () -> Unit): TextView =
@@ -148,8 +149,8 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            minWidth = dp(92)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            minWidth = dp(76)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             contentDescription = description
             setBackgroundResource(android.R.drawable.list_selector_background)
             setOnClickListener {
@@ -157,8 +158,8 @@ class PlayerActivity : Activity() {
                 view.showController()
                 action()
             }
-            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)).apply {
-                setMargins(0, dp(3), 0, dp(3))
+            parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                setMargins(dp(6), 0, dp(6), 0)
             })
         }
 
@@ -452,10 +453,8 @@ class PlayerActivity : Activity() {
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
             if (vis == View.VISIBLE) {
-                toolScroll.visibility = View.VISIBLE
                 showTitle(player?.currentMediaItemIndex ?: start, autoHide = false)
             } else {
-                toolScroll.visibility = View.GONE
                 handler.removeCallbacks(hideTitleOverlay)
                 handler.post(hideTitleOverlay)
             }
@@ -526,6 +525,15 @@ class PlayerActivity : Activity() {
         if (urls.isNotEmpty()) startPlayback()
     }
 
+    /** Hardware decoders first; FFmpeg software decoders (AC3, DTS, TrueHD, HEVC, AV1, VP9...) as a fallback when enabled. */
+    private fun makeRenderers(): DefaultRenderersFactory {
+        val f: DefaultRenderersFactory = if (Store.softDecoders) {
+            io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this)
+        } else DefaultRenderersFactory(this)
+        return f.setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+    }
+
     private fun startPlayback() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.UA)
@@ -534,7 +542,7 @@ class PlayerActivity : Activity() {
             .setReadTimeoutMs(30000)
 
         // DefaultDataSource also reads local files (downloads)
-        val p = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+        val p = ExoPlayer.Builder(this, makeRenderers())
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -641,7 +649,8 @@ class PlayerActivity : Activity() {
             .setTitle("Can't play this file")
             .setMessage(
                 "${e.errorCodeName}\n\nThis device may not support the video or audio format. " +
-                    "You can try an external player such as VLC or MX Player."
+                    (if (Store.softDecoders) "" else "Turn on software decoders in Settings (or More > Decoder) and reopen the video. ") +
+                    "You can also try an external player such as VLC or MX Player."
             )
             .setPositiveButton("Open external player") { _, _ -> openExternal() }
             .setNegativeButton("Close") { _, _ -> finish() }

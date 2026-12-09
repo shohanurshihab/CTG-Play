@@ -8,7 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -176,12 +181,14 @@ fun LibraryScreen(
                 (query.isBlank() || it.name.contains(query, ignoreCase = true))
         }
         val sorted = if (sortNew) t.sortedByDescending { it.modified } else t.sortedBy { Names.natKey(it.name) }
-        sorted.map { it.toMovie() }
+        val merged = sorted.map { it.toMovie() }
             .groupBy { "${Names.norm(it.title)}|${it.year ?: ""}|${it.tv}" }
             .map { (_, variants) ->
                 val chosen = variants.maxByOrNull { it.modified } ?: variants.first()
                 chosen.copy(serverUrls = variants.flatMap { it.serverUrls }.distinct())
             }
+        // "Newest" = newest release (TMDB date when known, else the year in the name), then newest upload
+        if (sortNew) merged.sortedWith(compareByDescending<Movie> { MetaRepo.releaseKey(it, disk = false) }.thenByDescending { it.modified }) else merged
     }
 
     val controls: @Composable () -> Unit = {
@@ -325,8 +332,14 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
             delay(200) // wait for the next key press before searching
             value = withContext(Dispatchers.Default) { Indexer.search(query) }
         } else {
-            value = Indexer.items.take(60)
+            value = withContext(Dispatchers.Default) { Indexer.items.sortedByDescending { MetaRepo.releaseKey(it) }.take(60) }
         }
+    }
+    var history by remember { mutableStateOf(Store.searches()) }
+    val open: (Movie) -> Unit = { m ->
+        Store.pushSearch(query)
+        history = Store.searches()
+        onOpen(m)
     }
     val focus = remember { FocusRequester() }
     val state = remember { Memory.grid("search") }
@@ -353,6 +366,15 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
                 onValueChange = { query = it },
                 singleLine = true,
                 placeholder = { Text("Search movies and series") },
+                shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    Store.pushSearch(query)
+                    history = Store.searches()
+                }),
+                trailingIcon = if (query.isNotEmpty()) ({
+                    Text("✕", modifier = Modifier.clickable { query = "" }.padding(12.dp), color = Dim)
+                }) else null,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focus),
@@ -361,6 +383,24 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
                 FocusButton("Surprise me") {
                     Indexer.items.randomOrNull()?.let(onOpen)
                 }
+            }
+        }
+        if (query.trim().length < 2 && history.isNotEmpty()) {
+            Row(
+                Modifier.padding(horizontal = Pad),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Recent searches", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                FocusButton("Clear") {
+                    Store.clearSearches()
+                    history = emptyList()
+                }
+            }
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = Pad, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(history) { h -> FocusButton("🕘 " + h) { query = h } }
             }
         }
         if (Indexer.running) {
@@ -390,7 +430,7 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
             )
         } else if (query.trim().length < 2) {
             Text(
-                "Newest titles",
+                "Latest releases",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = Pad, vertical = 4.dp),
@@ -404,7 +444,7 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
             focusFirst = false,
             initialDone = initialDone,
             onDone = { initialDone = true },
-            onOpen = onOpen,
+            onOpen = open,
             modifier = Modifier.fillMaxSize(),
         )
     }

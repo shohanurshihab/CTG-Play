@@ -49,6 +49,34 @@ object Store {
             sp.edit().putBoolean("autonext", v).apply()
         }
 
+    var softDecoders: Boolean
+        get() = sp.getBoolean("softdec", true)
+        set(v) {
+            sp.edit().putBoolean("softdec", v).apply()
+        }
+
+    // ---- Recent searches ----
+    fun searches(): List<String> {
+        val s = sp.getString("searches", null) ?: return emptyList()
+        return try {
+            val a = JSONArray(s)
+            (0 until a.length()).map { a.getString(it) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun pushSearch(q: String) {
+        val t = q.trim()
+        if (t.length < 2) return
+        val list = (listOf(t) + searches().filter { !it.equals(t, ignoreCase = true) }).take(10)
+        sp.edit().putString("searches", JSONArray(list).toString()).apply()
+    }
+
+    fun clearSearches() {
+        sp.edit().remove("searches").apply()
+    }
+
     // ---- Sources (servers) ----
     private fun defaultSources() = listOf(
         Source("CTG Hall", "https://ctghall.com/Data/"),

@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class HeroInfo(val movie: Movie, val meta: Meta?)
 
@@ -50,7 +52,13 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
     val recents = remember { Store.recents() }
     val myList = remember { Store.myList() }
     val indexRevision = Indexer.revision
-    val added = remember(indexRevision) { Indexer.items.take(30) }
+    // newest by TMDB release date (cached data, year from the title as a fallback), computed off the UI thread
+    val added by produceState<List<Movie>>(emptyList(), indexRevision) {
+        value = withContext(Dispatchers.Default) {
+            Indexer.items.sortedByDescending { MetaRepo.releaseKey(it) }.take(30)
+        }
+    }
+    val cats = remember { HomeRows.categories() }
     val listState = remember { Memory.list("home") }
     // read only by HeroLayer/HeroTextLayer below, so moving focus redraws just the banner, not every row
     val hero = remember { mutableStateOf<HeroInfo?>(null) }
@@ -78,8 +86,9 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
             item(key = "mylist") { MovieRow("My List", myList, "row:mylist", false, hc) }
         }
         if (added.isNotEmpty()) {
-            item(key = "added") { MovieRow("Recently added", added, "row:added", false, hc) }
+            item(key = "added") { MovieRow("Latest releases", added, "row:added", false, hc) }
         }
+        items(cats, key = { "cat:" + it.title }) { c -> CategoryRow(c, hc) }
         items(roots, key = { it.url }) { r -> LibraryRow(r, hc) }
         if (roots.isEmpty() && recents.isEmpty() && myList.isEmpty()) {
             item(key = "empty") {
