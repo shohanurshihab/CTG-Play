@@ -20,6 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) coil.Coil.imageLoader(this).memoryCache?.clear()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
@@ -37,7 +42,11 @@ class MainActivity : ComponentActivity() {
                 // posters are kept on disk, so scrolling back and later launches don't download them again
                 .diskCache { DiskCache.Builder().directory(cacheDir.resolve("img")).maxSizeBytes(150L * 1024 * 1024).build() }
                 .respectCacheHeaders(false)
-                .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (Device.tv) 0.15 else 0.25).build() }
+                .memoryCache {
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    val small = am.isLowRamDevice || am.memoryClass <= 192 // 1 GB boxes: keep far fewer poster bitmaps in memory
+                    MemoryCache.Builder(this).maxSizePercent(if (small) 0.07 else if (Device.tv) 0.15 else 0.25).build()
+                }
                 .build()
         )
 

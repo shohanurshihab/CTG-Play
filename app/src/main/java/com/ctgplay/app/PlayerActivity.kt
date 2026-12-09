@@ -251,19 +251,23 @@ class PlayerActivity : Activity() {
 
     /** Manual override (kept from before): forces software audio + video for everything, and restarts at the same spot. */
     private fun toggleSoftHelper() {
-        Store.softDecoders = !Store.softDecoders
-        if (!Store.softDecoders) {
-            sessionSoftAudio = false
-            sessionSoftVideo = false
-        }
+        Store.softMode = (Store.softMode + 1) % 3
+        sessionSoftAudio = false
+        sessionSoftVideo = false
         updateSoftButton()
-        hint(if (Store.softDecoders) "Software helper ON (audio + video)" else "Software helper off - used only when a track needs it")
+        hint(
+            when (Store.softMode) {
+                0 -> "Software helper: automatic (only when a track needs it)"
+                1 -> "Software helper: audio only"
+                else -> "Software helper: audio + video (can stutter on weak devices)"
+            }
+        )
         restartPlayer()
     }
 
     private fun updateSoftButton() {
         val b = swButton ?: return
-        val on = Store.softDecoders
+        val on = Store.softMode > 0
         val auto = sessionSoftAudio || sessionSoftVideo
         val gold = Color.rgb(242, 179, 61)
         b.imageTintList = android.content.res.ColorStateList(
@@ -271,7 +275,8 @@ class PlayerActivity : Activity() {
             intArrayOf(Color.BLACK, if (on || auto) gold else Color.WHITE),
         )
         b.contentDescription = when {
-            on -> "Software helper: on for audio and video"
+            Store.softMode == 2 -> "Software helper: audio and video"
+            Store.softMode == 1 -> "Software helper: audio only"
             sessionSoftAudio && sessionSoftVideo -> "Software helper: on automatically for audio and video"
             sessionSoftAudio -> "Software helper: on automatically for audio"
             sessionSoftVideo -> "Software helper: on automatically for video"
@@ -312,7 +317,7 @@ class PlayerActivity : Activity() {
 
     /** Turns software decoding on for one kind of track, once per viewing. False when it is already on (no retry loops). */
     private fun enableSoftFor(audio: Boolean): Boolean {
-        if (Store.softDecoders) return false
+        if (Store.softMode == 2 || (audio && Store.softMode >= 1)) return false
         if (audio && !sessionSoftAudio) { sessionSoftAudio = true; return true }
         if (!audio && !sessionSoftVideo) { sessionSoftVideo = true; return true }
         return false
@@ -936,8 +941,8 @@ class PlayerActivity : Activity() {
 
     /** Hardware decoders first; FFmpeg software decoders (AC3, DTS, TrueHD, HEVC, AV1, VP9...) as a fallback when enabled. */
     private fun makeRenderers(): DefaultRenderersFactory {
-        val audio = Store.softDecoders || sessionSoftAudio
-        val video = Store.softDecoders || sessionSoftVideo
+        val audio = Store.softMode >= 1 || sessionSoftAudio
+        val video = Store.softMode == 2 || sessionSoftVideo
         // Hardware only by default. FFmpeg is added per kind of track, so e.g. unsupported audio no longer drags the
         // picture onto the software video decoder (which was what stuttered).
         val f: DefaultRenderersFactory = if (audio || video) SelectiveFfmpegFactory(this, audio, video) else DefaultRenderersFactory(this)
@@ -953,11 +958,22 @@ class PlayerActivity : Activity() {
             .setReadTimeoutMs(30000)
 
         // DefaultDataSource also reads local files (downloads)
-        val p = ExoPlayer.Builder(this, makeRenderers())
+        val builder = ExoPlayer.Builder(this, makeRenderers())
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
-            .build()
+        if (lowMemoryDevice()) {
+            // small boxes (1 GB RAM): a smaller read-ahead buffer and no poster bitmaps kept in memory
+            freeImageMemory()
+            builder.setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(10_000, 25_000, 2_000, 4_000)
+                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            )
+        }
+        val p = builder.build()
         p.setPauseAtEndOfMediaItems(!Store.autoNext)
         // English audio by default (and English embedded captions when "Subtitles on by default" is set)
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -973,12 +989,13 @@ class PlayerActivity : Activity() {
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (tryAutoSoftFallback(error)) return
+                if (tryAutoRetry(error)) return
                 showError(error)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
                 // Video plays but no audio: no audio track is playable by the hardware decoders. Use FFmpeg for audio only.
-                if (Store.softDecoders || sessionSoftAudio || !RemoteConfig.flag("auto_soft_fallback")) return
+                if (Store.softMode >= 1 || sessionSoftAudio || !RemoteConfig.flag("auto_soft_fallback")) return
                 val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it, true) } }) {
                     if (enableSoftFor(true)) {
@@ -1010,6 +1027,7 @@ class PlayerActivity : Activity() {
 
         view.player = p
         player = p
+        strengthenControllerFocus()
         serverButton?.contentDescription = servers.getOrNull(serverIndex)?.let { "Server: ${it.label}" } ?: "Choose server"
         showTitle(startIdx)
     }
@@ -1083,12 +1101,80 @@ class PlayerActivity : Activity() {
             .setTitle("Can't play this file")
             .setMessage(
                 "${e.errorCodeName}\n\nThis device may not support the video or audio format. " +
-                    (if (Store.softDecoders) "" else "Try the chip button in the player controls (software helper). ") +
+                    (if (Store.softMode == 2) "" else "Try the chip button in the player controls (software helper). ") +
                     "You can also try an external player such as VLC or MX Player."
             )
             .setPositiveButton("Open external player") { _, _ -> openExternal() }
+            .setNeutralButton("Try again") { _, _ -> restartPlayer() }
             .setNegativeButton("Close") { _, _ -> finish() }
             .show()
+    }
+
+    private var errorRetries = 0
+    private var lastRetryAt = 0L
+
+    /** Hiccups (network, decoder out of memory) get two quiet retries from the same spot before any dialog appears. */
+    private fun tryAutoRetry(e: PlaybackException): Boolean {
+        val transient = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED
+        if (!transient || player == null) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRetryAt > 120_000) errorRetries = 0 // it ran fine for two minutes since the last retry
+        if (errorRetries >= 2) return false
+        errorRetries++
+        lastRetryAt = now
+        freeImageMemory()
+        hint("Playback hiccup, resuming...")
+        handler.post { restartPlayer() }
+        return true
+    }
+
+    private fun lowMemoryDevice(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return am.isLowRamDevice || am.memoryClass <= 192
+    }
+
+    /** Poster bitmaps of the screens behind the player are not needed while a video plays. */
+    private fun freeImageMemory() {
+        try {
+            coil.Coil.imageLoader(this).memoryCache?.clear()
+        } catch (e: Exception) {
+            // nothing to free
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) freeImageMemory()
+    }
+
+    /** Clear gold disc, white ring and a size bump on the big centre buttons, so the focused one is obvious from the couch. */
+    private fun strengthenControllerFocus() {
+        val ids = intArrayOf(
+            androidx.media3.ui.R.id.exo_prev, androidx.media3.ui.R.id.exo_next, androidx.media3.ui.R.id.exo_play_pause,
+            androidx.media3.ui.R.id.exo_rew, androidx.media3.ui.R.id.exo_ffwd,
+            androidx.media3.ui.R.id.exo_rew_with_amount, androidx.media3.ui.R.id.exo_ffwd_with_amount,
+        )
+        for (id in ids) {
+            val b = view.findViewById<View>(id) ?: continue
+            b.background = android.graphics.drawable.StateListDrawable().apply {
+                fun disc(ring: Int) = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.argb(235, 242, 179, 61))
+                    setStroke(ring, Color.WHITE)
+                }
+                addState(intArrayOf(android.R.attr.state_focused), disc(dp(4)))
+                addState(intArrayOf(android.R.attr.state_pressed), disc(dp(2)))
+                addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+            b.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.3f else 1f).scaleY(if (hasFocus) 1.3f else 1f).setDuration(120).start()
+            }
+        }
     }
 
     private fun openExternal() {

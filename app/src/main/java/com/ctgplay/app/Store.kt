@@ -67,10 +67,15 @@ object Store {
             sp.edit().putBoolean("autonext", v).apply()
         }
 
-    var softDecoders: Boolean
-        get() = sp.getBoolean("softdec", true)
+    /**
+     * Software (FFmpeg) decoders: 0 = automatic (only for a track the hardware can't play), 1 = always for audio,
+     * 2 = always for audio and video. The old on/off setting ("softdec") defaulted to ON, which forced software video
+     * on everyone and made weak devices stutter, so it is deliberately not read any more.
+     */
+    var softMode: Int
+        get() = sp.getInt("softmode", 0)
         set(v) {
-            sp.edit().putBoolean("softdec", v).apply()
+            sp.edit().putInt("softmode", v).apply()
         }
 
     /** Update version the user chose to skip. */
