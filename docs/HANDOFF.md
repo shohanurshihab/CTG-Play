@@ -170,6 +170,18 @@ not yet run on a device.
 - **Not verified on a device:** automatic audio fallback on a real "no audio" file, whether FFmpeg audio keeps the picture smooth,
   focus visibility from the couch, config precedence with a user list.
 
+## Session 5b: low-RAM box fixes (after testing on a 1 GB TV box)
+- **Root cause of the stutter:** the old `Store.softDecoders` defaulted to ON (`getBoolean("softdec", true)`), so FFmpeg video
+  was always registered. Replaced by `Store.softMode` (key `softmode`, default 0): 0 automatic, 1 audio always, 2 audio + video
+  always. The old key is intentionally ignored, which resets everyone to automatic. The chip button and Settings cycle the 3 modes.
+- **Low RAM (`memoryClass <= 192` or `isLowRamDevice`):** smaller ExoPlayer load control (10-25 s, 16 MB target), Coil memory cache
+  7% instead of 15/25%, Coil memory cleared when the player starts and on `onTrimMemory(RUNNING_LOW)` in both activities.
+- **Errors mid-playback:** the "Can't play this file / Open external player" dialog is `showError`, shown for any unhandled
+  `PlaybackException`. Now transient ones (network, decoder init/failed, audio write, unspecified) get two quiet restarts from the same
+  position first (`tryAutoRetry`; counter resets after 2 minutes of good playback); the dialog also has "Try again".
+- **Controller focus:** `strengthenControllerFocus()` gives prev / rewind / play-pause / forward / next a gold disc, white ring and
+  1.3x scale while focused.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
