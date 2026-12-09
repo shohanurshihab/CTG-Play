@@ -109,6 +109,23 @@ Written without an Android SDK, so the first CI run and a test on the real TV ar
   `.../releases/download/<tag>/CtgPlay.apk` (the workflow always names the asset CtgPlay.apk; size is unknown, so the size
   check is skipped). Installs older than this fix still use the API only and must be updated once by hand from the Releases page.
 
+## Releases from session 3 and how to verify them
+- v1.0.33: performance, update-reopen, player and TV-search work (see "Session 3 changes"). v1.0.35: adds the update-check
+  fallback. The user confirmed everything works on their devices.
+- **APK size 36.8 MB -> 20.6 MB:** `ndk.abiFilters` keeps only arm64-v8a and armeabi-v7a, which removes the x86/x86_64 copies of the
+  FFmpeg native libraries (the bulk of the saving; the parts were not measured separately).
+- **What that costs:** x86 / x86_64 devices (PC emulators, some Intel TV boxes, Chromebooks) may not install or may crash when the
+  player loads its decoders. To restore them, add `"x86"` and `"x86_64"` to the list in `app/build.gradle.kts`. The installed build is
+  also no longer debuggable (`isDebuggable = false` on the debug type), so no debugger can attach. No features were removed.
+- **Testing the in-app update:** it needs two releases. Install release N, push any change to `main` (release N+1 is created), then
+  on the device fully close and reopen the app: the "Update available" popup shows (or Settings > App updates > Check for updates).
+  After confirming, the app should reopen, or show "CTG Play was updated - tap to open", plus an "Updated to version" toast.
+  Not yet observed on a real device: the reopen/notification part. If it fails, note the Android version and device here.
+- **CI with a token:** a fine-grained PAT needs Contents read/write to push, and Actions read/write to dispatch builds or read runs
+  (Contents alone gets 403 on `/dispatches`). Fast-forwarding `main` is done with a plain `git push HEAD:main`; the `/merges` API
+  needs Contents write too. Branch builds do not publish releases; only pushes to `main` do. Revoke tokens after use.
+- **Sandbox note:** `github.com` was unreachable for the first few minutes of a session, then worked; retry before assuming it is blocked.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
@@ -122,6 +139,12 @@ Written without an Android SDK, so the first CI run and a test on the real TV ar
 - Commit messages should end with the attribution lines the session requests.
 
 ## Open ideas / not done
+0. **Candidates discussed at the end of session 3 (not started, pick with the owner):** more speed (R8 minify + resource shrinking
+   with keep rules for media3/nextlib; Baseline Profile; poster thumbnails sized to the card; persisting the search index in a
+   faster binary format instead of JSONL; pre-warming the first rows); features (continue-watching sync across devices, subtitle
+   style/size and delay, audio/subtitle language memory per show, next-episode auto-play with countdown, skip-intro, parental PIN
+   or kid profiles, watched/unwatched marks, download queue with resume, cast/DLNA, voice search on TV, genre/year/rating
+   filters in Library, "new episodes" badge, per-title notes in My List, backup/restore of My List and positions).
 1. **Remote config:** a `config.json` in the repo (servers, TMDB key) fetched at startup (cached offline), so servers and
    keys can change without a new APK; user-set values should override.
 2. Restrictions (password / per-user codes) were discussed for the web app only.
