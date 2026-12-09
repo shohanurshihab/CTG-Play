@@ -182,6 +182,16 @@ not yet run on a device.
 - **Controller focus:** `strengthenControllerFocus()` gives prev / rewind / play-pause / forward / next a gold disc, white ring and
   1.3x scale while focused.
 
+## Open items after session 5 (as of v1.0.44)
+- Release asset still `CtgPlay.apk`: apply `workflow-fliz-asset.patch` (publishes `Fliz.apk` and `CtgPlay.apk`); needs a token with the
+  Workflows permission or a manual edit on GitHub. The app handles both names.
+- Feature flags beyond the four in `config.json` (next_episode_card, skip_intro, library_filters, auto_soft_fallback): the owner chose
+  "something else" and has not said which. Ask before adding more.
+- Possible doubled / overlapping subtitle text seen in one photo (could be camera blur); not investigated.
+- Everything from sessions 3 to 5 compiles in CI but has only been partly tested on the owner's devices (1 GB RAM TV box, phone).
+  Still unconfirmed: automatic audio fallback on a real "no sound" file, the new focus visibility, config precedence with a user list.
+- Security: the signing key and its passwords are still in the public repo; access tokens used in these sessions must be revoked.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
