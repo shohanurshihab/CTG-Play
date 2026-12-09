@@ -141,6 +141,35 @@ Written without an Android SDK, so the first CI run and a test on the real TV ar
   needs Contents write too. Branch builds do not publish releases; only pushes to `main` do. Revoke tokens after use.
 - **Sandbox note:** `github.com` was unreachable for the first few minutes of a session, then worked; retry before assuming it is blocked.
 
+## Session 5: Fliz rename, per-track software decoding, focus glow, remote config
+Built from `Fliz_implementation_handoff.md` (the edits it listed had never been pushed, so everything was redone). CI compile passed;
+not yet run on a device.
+- **Rename:** launcher label, TV nav brand, welcome text, update notification and the downloaded file (`Fliz-<n>.apk`) now say Fliz.
+  Unchanged on purpose: `applicationId com.ctgplay.app`, the `ctgplay` SharedPreferences name, the XOR key, `ctgplay.jks`, the
+  Gradle project name, and media-server labels ("CTG Hall").
+- **Release asset name (NOT done):** the workflow still publishes `CtgPlay.apk`. Pushing `.github/workflows/build.yml` needs a token
+  with the Workflows permission. The prepared change publishes both `Fliz.apk` and `CtgPlay.apk` (old installs' web fallback asks
+  for `CtgPlay.apk`); until then `Updater.viaWeb` HEAD-checks `Fliz.apk` and falls back to `CtgPlay.apk`.
+- **Software decoders per track:** default is hardware only. `SelectiveFfmpegFactory` (bottom of `PlayerActivity.kt`) adds the FFmpeg
+  audio and/or video renderer on top of the default factory (nextlib's `NextRenderersFactory` is final in 0.7.0 and always adds
+  both). Audio is enabled automatically when `onTracksChanged` shows audio tracks but none playable (the "video, no sound" case; it
+  does not raise an error), or on a decoder error whose renderer format is audio. Video is enabled only on a video decoder error.
+  Each kind is switched on at most once per viewing (`sessionSoftAudio/Video`), stays on for the rest of the playlist, is never
+  saved, and the player is rebuilt via `restartPlayer()` at the same position with the same track choices (`savedTrackParams`).
+- **SW helper button:** chip icon beside Audio in the tool row (gold when on, by hand or automatically); the More-menu entry is gone.
+  Tapping it toggles the saved `Store.softDecoders` override (software audio + video for everything) and restarts in place.
+- **Focus glow:** `Modifier.focusGlow(focused, corner)` in `Theme.kt` (gold halo + ring, drawn outside the element, apply before
+  `.clip`) on NavTab, FocusButton, Chip, FocusRow, FolderTile and PosterCard. Player icon buttons and the lock button got a white
+  ring and a 1.2x scale on focus.
+- **Remote config:** `RemoteConfig.kt` + `config.json` at the repo root (default URL is its raw GitHub address; Settings > Remote
+  config can override the URL or refresh now). Fields: `version`, `refresh_hours` (1-168, default 6), `servers[{name,url}]`,
+  `tmdb_api_key`, `features{}` (next_episode_card, skip_intro, library_filters, auto_soft_fallback; unmentioned = on). The last good
+  copy is stored in SharedPreferences; a missing/invalid/unreachable file never breaks the app. **Precedence:** the user's own server
+  list REPLACES the config list (first server a user adds starts their own list); the user's TMDB key beats the config key, which beats
+  the built-in key. The shipped `tmdb_api_key` is empty (the repo is public: anything in `config.json` is readable by everyone).
+- **Not verified on a device:** automatic audio fallback on a real "no audio" file, whether FFmpeg audio keeps the picture smooth,
+  focus visibility from the couch, config precedence with a user list.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
