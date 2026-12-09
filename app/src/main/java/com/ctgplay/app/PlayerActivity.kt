@@ -108,6 +108,9 @@ class PlayerActivity : Activity() {
     private var volF = -1f
     private var pinching = false
     private var zoomScale = 1f
+    private val clearPinch = Runnable { pinching = false }
+    /** Height of the status bar / camera notch area at the top, so portrait overlays start below it. */
+    private var topInset = 0
 
     private fun addPlayerControls() {
         // The tools: the everyday ones, plus a "More" menu for the rest.
@@ -131,9 +134,9 @@ class PlayerActivity : Activity() {
     private fun toolRowLayoutParams(): FrameLayout.LayoutParams {
         val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         return if (portrait) {
-            // right margin clears the lock button's circle (40dp wide, 20dp margin) so the last icon isn't under it
+            // below the camera notch and the title (and clear of the lock button), spread over the full width
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), Gravity.TOP or Gravity.START).apply {
-                setMargins(0, 0, dp(64), 0)
+                setMargins(0, toolRowTop(), 0, 0)
             }
         } else {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP or Gravity.END).apply {
@@ -232,15 +235,41 @@ class PlayerActivity : Activity() {
         hint(if (Store.softDecoders) "Software decoders on. Reopen the video to apply." else "Hardware decoders only. Reopen the video to apply.")
     }
 
-    /** The title sits under the tool row in portrait (the row takes the whole width there) and beside it in landscape. */
+    /** Portrait: title just below the camera notch / status bar, the tool row below the title. Landscape: unchanged. */
     private fun applyOverlayLayout() {
         val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val top = if (portrait) topInset + dp(8) else dp(16)
         (titleOverlay.layoutParams as FrameLayout.LayoutParams).apply {
-            topMargin = if (portrait) dp(68) else dp(16)
+            topMargin = top
             leftMargin = if (portrait) dp(16) else dp(28)
+            rightMargin = if (portrait) dp(72) else dp(18) // keeps long titles off the lock button in portrait
         }
         titleOverlay.maxWidth = (resources.displayMetrics.widthPixels * (if (portrait) 0.85f else 0.42f)).toInt()
         titleOverlay.requestLayout()
+        if (::lockButton.isInitialized) {
+            (lockButton.layoutParams as FrameLayout.LayoutParams).topMargin = top
+            lockButton.requestLayout()
+        }
+        placeToolRow()
+    }
+
+    /** Top edge for the portrait tool row: under the notch area, the title and the lock button. */
+    private fun toolRowTop(): Int {
+        val lockBottom = topInset + dp(8) + dp(40)
+        val titleBottom = if (::titleOverlay.isInitialized && titleOverlay.visibility == View.VISIBLE && titleOverlay.height > 0) titleOverlay.bottom else 0
+        return maxOf(lockBottom, titleBottom) + dp(6)
+    }
+
+    /** Moves the portrait tool row to follow the title (which can be one to three lines). */
+    private fun placeToolRow() {
+        if (!::toolRow.isInitialized) return
+        if (resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT) return
+        val lp = toolRow.layoutParams as? FrameLayout.LayoutParams ?: return
+        val want = toolRowTop()
+        if (lp.topMargin != want) {
+            lp.topMargin = want
+            toolRow.layoutParams = lp
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -289,6 +318,7 @@ class PlayerActivity : Activity() {
             visibility = View.GONE
             alpha = 0f
         }
+        titleOverlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeToolRow() }
         rootView.addView(
             titleOverlay,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
@@ -579,6 +609,19 @@ class PlayerActivity : Activity() {
             }
         })
         toolRow.visibility = if (view.isControllerFullyVisible) View.VISIBLE else View.GONE
+        // the notch / status bar height, so in portrait nothing sits behind the camera cut-out
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
+            val cut = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            val bars = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            val t = maxOf(cut.top, bars.top)
+            if (t != topInset) {
+                topInset = t
+                applyOverlayLayout()
+                restyleToolRow()
+            }
+            insets
+        }
+        rootView.requestApplyInsets()
 
         val pinchDetector = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
@@ -587,15 +630,21 @@ class PlayerActivity : Activity() {
             }
 
             override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
-                zoomScale = (zoomScale * d.scaleFactor).coerceIn(1f, 3f)
+                zoomScale = (zoomScale * d.scaleFactor).coerceIn(0.5f, 3f)
                 view.scaleX = zoomScale
                 view.scaleY = zoomScale
                 return true
             }
 
             override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
+                if (kotlin.math.abs(zoomScale - 1f) < 0.07f) { // close enough: snap back to the normal size
+                    zoomScale = 1f
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                }
                 hint("Zoom ${(zoomScale * 100).toInt()}%")
-                handler.postDelayed({ pinching = false }, 80) // swallow the single-finger tap that follows lifting one finger
+                // pinching stays set until every finger is up (see the touch listener), so a finger left on the
+                // screen can never turn into a brightness / volume swipe
             }
         })
 
@@ -616,7 +665,7 @@ class PlayerActivity : Activity() {
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                if (locked || pinching) return true
+                if (locked || pinching || e2.pointerCount > 1) return true
                 if (e1 == null) return false
                 if (abs(distanceY) < abs(distanceX)) return false
                 swiped = true
@@ -629,14 +678,33 @@ class PlayerActivity : Activity() {
             if (locked) {
                 return@setOnTouchListener true
             }
-            if (ev.action == MotionEvent.ACTION_DOWN) volF = -1f
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                volF = -1f
+                swiped = false
+                handler.removeCallbacks(clearPinch)
+                pinching = false
+            }
+            if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                // the second finger just touched down: from here on this is a pinch, never a brightness / volume swipe
+                pinching = true
+                swiped = false
+                handler.removeCallbacks(clearPinch)
+                val cancel = MotionEvent.obtain(ev)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                gestures.onTouchEvent(cancel)
+                cancel.recycle()
+            }
             pinchDetector.onTouchEvent(ev)
             if (!pinching) gestures.onTouchEvent(ev)
-            if (ev.action == MotionEvent.ACTION_UP && swiped) {
+            val end = ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL
+            if (end && pinching) {
+                handler.postDelayed(clearPinch, 150) // swallow the tap that could follow the last finger lifting
+                true
+            } else if (ev.actionMasked == MotionEvent.ACTION_UP && swiped) {
                 swiped = false
                 true // a swipe should not also toggle the controls
             } else {
-                false
+                pinching && ev.actionMasked != MotionEvent.ACTION_DOWN // a pinch should not toggle the controls
             }
         }
     }

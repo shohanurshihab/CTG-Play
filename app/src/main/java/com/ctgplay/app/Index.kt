@@ -102,7 +102,7 @@ object Indexer {
         } catch (e: Exception) {
             // unreadable file: treat as empty
         }
-        items = dedupe(list)
+        items = list // saved already deduped and sorted, so no second pass over 40k titles at launch
         snap = null
         snapshot()
         count = items.size
@@ -229,17 +229,38 @@ object Indexer {
         }
     }
 
-    fun search(q: String): List<Movie> {
+    fun search(q: String, limit: Int = 150): List<Movie> {
         val t = q.trim().lowercase()
         if (t.length < 2) return emptyList()
+        val words = t.split(' ').filter { it.isNotEmpty() }
         val s = snapshot()
         val first = ArrayList<Movie>()
         val rest = ArrayList<Movie>()
         for (i in s.lower.indices) {
             val l = s.lower[i]
-            if (l.contains(t)) (if (l.startsWith(t)) first else rest).add(s.items[i])
+            if (words.all { l.contains(it) }) {
+                if (l.startsWith(t)) first.add(s.items[i]) else rest.add(s.items[i])
+                if (first.size >= limit) break
+            }
         }
-        return (first + rest).take(150)
+        return (first + rest).take(limit)
+    }
+
+    @Volatile
+    private var latestCache: Pair<List<Movie>, List<Movie>>? = null
+
+    /**
+     * Newest titles by release date, from memory only. The old code asked the disk for every title's
+     * cached TMDB file on every comparison of the sort (over a million file reads for 40k titles), which
+     * is what made the app crawl every time it opened. Keys are now computed once per index and never hit the disk.
+     */
+    fun latest(n: Int): List<Movie> {
+        val list = items
+        latestCache?.let { if (it.first === list && it.second.size >= n) return it.second.take(n) }
+        val keyed = list.map { it to MetaRepo.releaseKey(it, disk = false) }
+        val top = keyed.sortedByDescending { it.second }.take(maxOf(n, 60)).map { it.first }
+        latestCache = list to top
+        return top.take(n)
     }
 
     private fun mergeTitle(found: ConcurrentHashMap<String, Movie>, movie: Movie) {

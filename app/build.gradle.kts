@@ -16,6 +16,10 @@ android {
         versionCode = run
         versionName = "1.0.$run"
 
+        // The FFmpeg decoders carry native libraries for every CPU type, which made the APK huge and the in-app update
+        // very slow to download. Phones and TVs are arm64 or arm32; x86 is only emulators.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+
         // Optional: bake a TMDB key into the APK (set the TMDB_API_KEY secret on GitHub).
         // It can also be typed in the app under Settings.
         val tmdbKey = System.getenv("TMDB_API_KEY") ?: ""
@@ -36,7 +40,11 @@ android {
         }
     }
     buildTypes {
-        getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("fixed")
+            // a debuggable build runs noticeably slower (no ahead-of-time optimisation); this is what users install
+            isDebuggable = false
+        }
     }
 
     buildFeatures {

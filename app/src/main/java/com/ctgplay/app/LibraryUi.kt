@@ -322,22 +322,27 @@ fun LibraryScreen(
 
 // ---------------------------------------------------------------- search
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(onOpen: (Movie) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val n = Indexer.count
+    // On a TV the search runs when the keyboard's Search button is pressed (searching after every letter made the
+    // remote keyboard crawl); on a phone it still follows the typing, after a short pause.
+    var submitted by remember { mutableStateOf("") }
+    val active = if (Device.tv) submitted else query
     val revision = Indexer.revision
-    val results by produceState<List<Movie>>(Indexer.items.take(60), query, n, revision) {
-        if (query.trim().length >= 2) {
-            delay(200) // wait for the next key press before searching
-            value = withContext(Dispatchers.Default) { Indexer.search(query) }
+    val results by produceState<List<Movie>>(Indexer.latest(if (Device.tv) 30 else 60), active, revision) {
+        if (active.trim().length >= 2) {
+            if (!Device.tv) delay(350) // wait for the next key press before searching
+            value = withContext(Dispatchers.Default) { Indexer.search(active, if (Device.tv) 60 else 120) }
         } else {
-            value = withContext(Dispatchers.Default) { Indexer.items.sortedByDescending { MetaRepo.releaseKey(it) }.take(60) }
+            value = withContext(Dispatchers.Default) { Indexer.latest(if (Device.tv) 30 else 60) }
         }
     }
     var history by remember { mutableStateOf(Store.searches()) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val open: (Movie) -> Unit = { m ->
-        Store.pushSearch(query)
+        Store.pushSearch(active)
         history = Store.searches()
         onOpen(m)
     }
@@ -363,17 +368,22 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = {
+                    query = it
+                    if (it.isEmpty()) submitted = ""
+                },
                 singleLine = true,
-                placeholder = { Text("Search movies and series") },
+                placeholder = { Text(if (Device.tv) "Type, then press Search on the keyboard" else "Search movies and series") },
                 shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
+                    submitted = query
                     Store.pushSearch(query)
                     history = Store.searches()
+                    keyboard?.hide()
                 }),
                 trailingIcon = if (query.isNotEmpty()) ({
-                    Text("✕", modifier = Modifier.clickable { query = "" }.padding(12.dp), color = Dim)
+                    Text("✕", modifier = Modifier.clickable { query = ""; submitted = "" }.padding(12.dp), color = Dim)
                 }) else null,
                 modifier = Modifier
                     .weight(1f)
@@ -385,7 +395,7 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
                 }
             }
         }
-        if (query.trim().length < 2 && history.isNotEmpty()) {
+        if (active.trim().length < 2 && history.isNotEmpty()) {
             Row(
                 Modifier.padding(horizontal = Pad),
                 verticalAlignment = Alignment.CenterVertically,
@@ -400,7 +410,7 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
                 contentPadding = PaddingValues(horizontal = Pad, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(history) { h -> FocusButton("🕘 " + h) { query = h } }
+                items(history) { h -> FocusButton("🕘 " + h) { query = h; submitted = h } }
             }
         }
         if (Indexer.running) {
@@ -422,13 +432,13 @@ fun SearchScreen(onOpen: (Movie) -> Unit) {
                 )
                 FocusButton("Build search index", primary = true) { Indexer.rebuild() }
             }
-        } else if (query.trim().length >= 2 && results.isEmpty()) {
+        } else if (active.trim().length >= 2 && results.isEmpty()) {
             Text(
-                "No titles match \"" + query.trim() + "\".",
+                "No titles match \"" + active.trim() + "\".",
                 color = Dim,
                 modifier = Modifier.padding(horizontal = Pad, vertical = 8.dp),
             )
-        } else if (query.trim().length < 2) {
+        } else if (active.trim().length < 2) {
             Text(
                 "Latest releases",
                 fontSize = 16.sp,

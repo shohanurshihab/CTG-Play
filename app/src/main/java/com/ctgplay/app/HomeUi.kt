@@ -53,10 +53,11 @@ fun HomeScreen(onOpen: (Movie) -> Unit) {
     val myList = remember { Store.myList() }
     val indexRevision = Indexer.revision
     // newest by TMDB release date (cached data, year from the title as a fallback), computed off the UI thread
-    val added by produceState<List<Movie>>(emptyList(), indexRevision) {
-        value = withContext(Dispatchers.Default) {
-            Indexer.items.sortedByDescending { MetaRepo.releaseKey(it) }.take(30)
-        }
+    // keeps the previous list while a new one is computed, so the row never blanks out and refills
+    var added by remember { mutableStateOf<List<Movie>>(emptyList()) }
+    LaunchedEffect(indexRevision) {
+        val next = withContext(Dispatchers.Default) { Indexer.latest(30) }
+        if (next.isNotEmpty() || added.isEmpty()) added = next
     }
     val cats = remember { HomeRows.categories() }
     val listState = remember { Memory.list("home") }

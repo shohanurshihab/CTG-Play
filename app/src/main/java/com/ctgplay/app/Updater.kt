@@ -97,6 +97,12 @@ object Updater {
     suspend fun install(c: Context) {
         val url = apkUrl ?: return
         busy = true
+        if (Build.VERSION.SDK_INT >= 33 && !Device.tv && c is android.app.Activity &&
+            c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            // lets the app show "Updated - tap to open" after the update, since Android closes it and may not reopen it
+            c.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         try {
             val target = File(dir(c), "CtgPlay-$apkNumber.apk")
             val have = target.exists() && (apkSize <= 0 || target.length() == apkSize)
@@ -107,15 +113,21 @@ object Updater {
                         if (!r.isSuccessful) throw IllegalStateException("Download failed (${r.code})")
                         val total = r.body!!.contentLength()
                         var done = 0L
+                        var shown = -1L
                         r.body!!.byteStream().use { input ->
-                            part.outputStream().use { o ->
-                                val buf = ByteArray(64 * 1024)
+                            java.io.BufferedOutputStream(part.outputStream(), 256 * 1024).use { o ->
+                                val buf = ByteArray(256 * 1024)
                                 while (true) {
                                     val n = input.read(buf)
                                     if (n < 0) break
                                     o.write(buf, 0, n)
                                     done += n
-                                    if (total > 0) status = "Downloading... ${done * 100 / total}%"
+                                    // only touch the UI state when the number changes (it was rewritten on every chunk)
+                                    val pct = if (total > 0) done * 100 / total else -1L
+                                    if (pct != shown) {
+                                        shown = pct
+                                        status = if (pct >= 0) "Downloading... $pct%" else "Downloading... ${done / (1024 * 1024)} MB"
+                                    }
                                 }
                             }
                         }
@@ -203,6 +215,45 @@ class InstallReceiver : BroadcastReceiver() {
                 Store.pendingUpdateVersion = "" // the old app is still the one running; nothing to welcome back to
                 Updater.report("Install failed: $msg")
             }
+        }
+    }
+}
+
+/**
+ * Runs in the freshly installed version right after an update. Android always kills the old process during an update
+ * and does not reopen the app by itself, so this reopens it where the system allows that, and otherwise leaves a
+ * notification ("Updated, tap to open") because Android 10+ blocks apps from opening screens out of the blue.
+ */
+class AppUpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        try {
+            context.startActivity(open)
+        } catch (e: Exception) {
+            // blocked: the notification below is the fallback
+        }
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    android.app.NotificationChannel("updates", "App updates", android.app.NotificationManager.IMPORTANCE_HIGH)
+                )
+                android.app.Notification.Builder(context, "updates")
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(context)
+            }
+            val pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("CTG Play was updated")
+                .setContentText("Tap to open it")
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .setAutoCancel(true)
+            nm.notify(4242, builder.build())
+        } catch (e: Exception) {
+            // no notification permission: nothing more can be done from here
         }
     }
 }

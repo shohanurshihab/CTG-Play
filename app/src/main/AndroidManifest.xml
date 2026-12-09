@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- One APK for phones, tablets and Android TV: no touchscreen needed, leanback optional -->
     <uses-feature
@@ -33,6 +35,15 @@
         <receiver
             android:name=".InstallReceiver"
             android:exported="false" />
+
+        <!-- after an update Android kills the app and does not reopen it: bring it back (or notify) -->
+        <receiver
+            android:name=".AppUpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".MainActivity"
