@@ -10,6 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io") // FFmpeg decoder extension for the player
     }
 }
 rootProject.name = "CtgPlay"
