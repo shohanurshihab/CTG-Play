@@ -101,6 +101,21 @@ Written without an Android SDK, so the first CI run and a test on the real TV ar
 - **Still open:** R8/minify (skipped, untestable here), moving the signing key and passwords from the public repo into GitHub
   Secrets, and checking the new notification permission flow on a real device.
 
+## Session 4 (branch `work`, shipped as one release)
+- **Player:** `addAssistViews()` / `updateAssists()` (1 s ticker, started in `startPlayback`, stopped in `onStop`).
+  Skip intro = fixed jump (`Store.introSeconds`, Settings button cycles 60/85/90/120) shown for series playlists
+  (`urls.size > 1`) between 4 s and 4 min. Next-episode card appears when `autoNext` is on, there is a next item and
+  < 10 s remain; Cancel sets `setPauseAtEndOfMediaItems(true)` for that episode only (reset on every transition).
+- **Library filters** (`LibraryScreen`, `FiltersDialog`): genre / decade / rating filter over the folder's titles using
+  `MetaRepo.peek` (memory only). A `LaunchedEffect` warms `MetaRepo.get` for all titles while the dialog is open or a filter is
+  active, bumping `loaded` every 8 titles to recompute. Genres are split from `Meta.genres` (" • ", max 3 per title).
+- **Performance:** Coil disk cache 150 MB (`cacheDir/img`, `respectCacheHeaders(false)`), `PosterCard` draws its border only
+  while focused and shares one `RoundedCornerShape`, poster rows have `contentType`. **R8** is on for the `debug` build type
+  (`isMinifyEnabled`, `isShrinkResources`) with `-dontobfuscate` and keep rules in `app/proguard-rules.pro` (our package,
+  nextlib JNI classes, media3 decoder classes). Shrink-only was chosen so a reflection problem cannot brick an installed app
+  (a broken build can't update itself; downgrades need an uninstall). If a library misbehaves after a shrink, add a `-keep`.
+- Not compiled-and-run on a device by the agent; CI compile + R8 passed.
+
 ## Update check fallback (session 3, later)
 - Symptom: old installs showed "No update information found (403)". The app called `api.github.com/.../releases/latest`
   anonymously; GitHub allows only 60 such requests per hour per IP, and shared connections (CGNAT, ISPs) exhaust it.

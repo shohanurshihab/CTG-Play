@@ -37,6 +37,8 @@ Package id `com.ctgplay.app`, label "ftpflix". Kotlin + Jetpack Compose, media3 
 - Empty query lists the latest releases.
 
 **Library, details, lists**
+- **Library filters:** a Filters button (genre, decade, rating 6+/7+/8+) using cached TMDB info, which loads in the
+  background while the dialog or a filter is in use. Titles without TMDB info don't pass an active filter.
 - Browse server folders with posters, filter, sort (A-Z / Newest = newest release), Add to Home.
 - Details page: poster, rating, genres, description, cast, seasons/episodes with resume and watched markers,
   trailer, "More like this" (TMDB recommendations that exist in your library), multiple servers per title.
@@ -45,6 +47,10 @@ Package id `com.ctgplay.app`, label "ftpflix". Kotlin + Jetpack Compose, media3 
 - My List, Downloads (phones, offline playback).
 
 **Player** (`PlayerActivity`, plain Activity + media3 `PlayerView`)
+- **Next-episode countdown:** in the last 10 s of an episode a card shows "Next episode in N s" with Play now / Cancel
+  (Cancel keeps you on the current episode). Needs "Play next episode automatically" in Settings.
+- **Skip intro:** a button appears 4 s - 4 min into an episode of a series. It jumps ahead by a fixed number of seconds
+  (Settings: 60 / 85 / 90 / 120, default 85). The files have no intro markers, so it is a time jump, not detection.
 - Resume position, next episode automatically, mark watched, English audio and English subtitles preferred.
 - Tools row (icons): Subtitles (CC), Audio track (tune), Server (globe), Rotate screen (landscape / portrait /
   auto), Play in VLC, More (speed, picture fit, +85 s skip, volume, picture-in-picture on phones, software-decoder
