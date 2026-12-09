@@ -124,6 +124,7 @@ class PlayerActivity : Activity() {
         addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
         addControl(extra, "Audio track", "Audio") { showAudioPicker() }
         serverButton = addControl(extra, "Choose server", "Server") { showServerPicker() }
+        addControl(extra, "Rotate screen", "Rotate") { rotateScreen() }
         addControl(extra, "More options", "More") { showMoreMenu() }
     }
 
@@ -146,6 +147,19 @@ class PlayerActivity : Activity() {
                 d.setOnDismissListener { if (!locked) view.showController() }
                 d.show()
             }
+    }
+
+    private var rotation = 0
+
+    /** Cycles the screen: landscape -> portrait -> automatic (follows the phone's sensor). */
+    private fun rotateScreen() {
+        rotation = (rotation + 1) % 3
+        requestedOrientation = when (rotation) {
+            0 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
+        hint(arrayOf("Landscape", "Portrait", "Auto-rotate")[rotation])
     }
 
     private fun toggleDecoders() {
