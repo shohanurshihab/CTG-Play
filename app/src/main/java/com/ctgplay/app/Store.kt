@@ -62,6 +62,14 @@ object Store {
             sp.edit().putString("skipupd", v).apply()
         }
 
+    /** Set just before an update install is committed; cleared once MainActivity has shown the "Updated" toast.
+     *  Lets the app notice, next time it opens, that it was closed by its own self-update rather than by the user. */
+    var pendingUpdateVersion: String
+        get() = sp.getString("pendingupd", "") ?: ""
+        set(v) {
+            sp.edit().putString("pendingupd", v).apply()
+        }
+
     // ---- Recent searches ----
     fun searches(): List<String> {
         val s = sp.getString("searches", null) ?: return emptyList()

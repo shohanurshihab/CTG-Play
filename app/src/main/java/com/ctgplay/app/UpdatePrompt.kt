@@ -41,14 +41,19 @@ fun UpdatePrompt() {
             Text("Update available", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text("Version $v is ready. You have ${BuildConfig.VERSION_NAME}.", color = Dim, fontSize = 14.sp)
             if (Updater.status.isNotBlank() && Updater.busy) Text(Updater.status, color = Accent, fontSize = 13.sp)
-            FocusButton("Install now", Modifier.fillMaxWidth(), primary = true) {
+            if (Updater.busy) {
+                // Installing happens through a system confirmation screen that briefly covers this dialog, then
+                // closes and reopens the app - this line stays up through all of that so it never looks stuck.
+                Text("Don't close the app. A system screen will ask you to confirm, then the app restarts.", color = Dim, fontSize = 12.sp)
+            }
+            FocusButton("Install now", Modifier.fillMaxWidth(), primary = true, enabled = !Updater.busy) {
                 scope.launch { Updater.install(ctx) }
             }
-            FocusButton("Skip this version", Modifier.fillMaxWidth()) {
+            FocusButton("Skip this version", Modifier.fillMaxWidth(), enabled = !Updater.busy) {
                 Store.skippedUpdate = v
                 hidden = true
             }
-            FocusButton("Later", Modifier.fillMaxWidth()) { hidden = true }
+            FocusButton("Later", Modifier.fillMaxWidth(), enabled = !Updater.busy) { hidden = true }
         }
     }
 }

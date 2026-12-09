@@ -38,6 +38,14 @@ class MainActivity : ComponentActivity() {
 
         Indexer.startIfNeeded()
         IndexWorker.schedule(this)
+        // If the last thing this app did was commit a self-update install, the OS killed the process right after;
+        // this is that same app reopening (by the OS or the user) with the new version now running. Say so once,
+        // since the close itself has no visible progress of its own.
+        val justUpdatedTo = Store.pendingUpdateVersion
+        if (justUpdatedTo.isNotBlank()) {
+            Store.pendingUpdateVersion = ""
+            android.widget.Toast.makeText(this, "Updated to version $justUpdatedTo", android.widget.Toast.LENGTH_LONG).show()
+        }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             Updater.cleanup(this@MainActivity)
             Updater.check()

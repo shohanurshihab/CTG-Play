@@ -39,8 +39,17 @@ Read README.md first for what the app does. This file is *why it is the way it i
   with TMDB calls is too expensive. Trade-off: only titles whose name equals the TMDB title are matched.
 - **Sorting by release date** uses cached `Meta.date`, else the year parsed from the folder name (`releaseKey`).
   Titles never opened have no TMDB date until their poster loads once.
-- **Tools row is our own view at the top right** because the stock media3 `exo_extra_controls` row clips buttons
-  off-screen on phones. In portrait the title moves below the row (`applyOverlayLayout`).
+- **Tools row is our own view** because the stock media3 `exo_extra_controls` row clips buttons off-screen on
+  phones. In portrait the title moves below the row (`applyOverlayLayout`). The row itself is styled per
+  orientation in `restyleToolRow()`: landscape keeps the original compact top-right pill (plenty of width there);
+  portrait switches to an MX Player-style full-width strip with the icons spread evenly (`weight = 1` each) so
+  they are not squeezed into one corner, with a right margin that clears the lock button's circle.
+- **Pinch-to-zoom** is a `ScaleGestureDetector` applied as `scaleX`/`scaleY` on the `PlayerView` itself (1x-3x),
+  not a change to ExoPlayer's `resizeMode`/`AspectRatioFrameLayout` - simplest way to get a smooth, continuous
+  zoom without fighting the letterbox/crop logic. It resets to 1x on cycling picture-fit (`cycleFit()`) and on
+  every `onMediaItemTransition`, so it never carries over oddly into a video of a different aspect ratio. A short
+  `pinching` flag suppresses the swipe-for-brightness/volume gesture and the tap-to-toggle-controls gesture while
+  two fingers are down (and briefly after, so lifting one finger of a pinch doesn't register as a tap).
 - **FFmpeg decoders:** `com.github.anilbeesetti.nextlib:nextlib-media3ext:0.7.0` from **JitPack** (`settings.gradle.kts`).
   Version mapping matters: nextlib 0.7.0 = media3 1.3.1 (0.8.x = 1.4/1.5, newer need newer media3 + compileSdk).
   `io.github.anilbeesetti:...` coordinates only exist for much newer versions.
@@ -57,6 +66,12 @@ Read README.md first for what the app does. This file is *why it is the way it i
   installs through `PackageInstaller` sessions; `InstallReceiver` receives the status (asks for confirmation, reports
   success / failure into `Updater.status`). Falls back to `ACTION_VIEW` + FileProvider if a session can't be created.
   Needs `REQUEST_INSTALL_PACKAGES` and the user's "install unknown apps" permission.
+  **`USER_ACTION_NOT_REQUIRED` is deliberately not set** (it was for API 31+ before): that flag lets Android replace
+  the running foreground app silently and instantly the moment the session commits, with no visible step and no
+  guaranteed relaunch afterward - from the user's side the app just vanishes and may not come back on its own. The
+  confirmation screen is a small bit of friction but it is what gets the app relaunched reliably. `Store.pendingUpdateVersion`
+  is set right before the session commits and checked in `MainActivity.onCreate` so that even a bare relaunch (no
+  confirmation screen seen, or a slow OEM) still shows "Updated to version X" once, instead of silence either way.
 - **Built-in TMDB key** is XOR + Base64 in `Store.defaultKey()` (obfuscation only, not security). It was missing earlier
   because the key only came from the GitHub secret `TMDB_API_KEY`, which was never set.
 
@@ -65,7 +80,9 @@ Read README.md first for what the app does. This file is *why it is the way it i
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
   Release publishing only happens for `main`/`master`.
 - Agent-sandbox quirks: `gh` GraphQL commands are blocked (use `gh api` REST), downloads of release assets / artifacts
-  are blocked (the owner downloads APKs from Releases), the repo URL redirects to `CTG-Play` (harmless).
+  are blocked (the owner downloads APKs from Releases), the repo URL redirects to `CTG-Play` (harmless). Creating,
+  editing or deleting *releases* is also blocked for this session type (`gh api -X DELETE .../releases/<id>` 403s)
+  - old releases have to be deleted by hand from the GitHub Releases page.
 - Every push to `main` creates a public release; use a feature branch for risky work and merge when CI is green.
 - Test on a real TV: the owner's TV is the performance target. Phones are used for quick checks.
 - Commit messages should end with the attribution lines the session requests.
@@ -77,7 +94,8 @@ Read README.md first for what the app does. This file is *why it is the way it i
 3. Web app: proxy usage reduction, Cloudflare Worker video range support, lite TV version.
 4. Possible polish: poster-less row skeletons, per-title genre data for the library, ABI filters to shrink the APK,
    rotating the picture itself (currently Rotate turns the screen: landscape -> portrait -> auto).
-5. Release hygiene: old test releases v1.0.20-v1.0.23 are signed with other keys (v1.0.20/21) and can be deleted.
+5. Release hygiene: old releases signed with other/test keys pile up (v1.0.20-23 and similar); delete by hand from
+   the GitHub Releases page since the agent sandbox can't do it (see "Agent-sandbox quirks" above).
 
 ## Timeline (condensed)
 1. CtgPlay v2 built and delivered; FTP-Flix web app finished and deployed (GitHub Pages, Cloudflare Worker).
@@ -87,3 +105,7 @@ Read README.md first for what the app does. This file is *why it is the way it i
 4. Player UI reworked (tools row, icons, lock icon, title, immersive, rotate), FFmpeg decoders, search history,
    release-date sorting, Netflix-style rows, file menu (play with / details / share), update prompt, install via
    PackageInstaller, key fixes ("package invalid", "conflicts with an existing package").
+5. Update flow fixed: stopped silencing the install confirmation (`USER_ACTION_NOT_REQUIRED` removed) since that
+   silently killed the running app with no visible step and no guaranteed relaunch; added a "Updated to version X"
+   toast on next open as a backstop either way. Portrait player toolbar redone as an MX Player-style full-width
+   strip (landscape kept as-is). Added pinch-to-zoom on the player (1x-3x).

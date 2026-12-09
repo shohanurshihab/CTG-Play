@@ -140,6 +140,7 @@ object Updater {
                 return
             }
             status = "Installing..."
+            Store.pendingUpdateVersion = available ?: ""
             try {
                 withContext(Dispatchers.IO) { session(c, target) }
             } catch (e: Exception) {
@@ -159,11 +160,15 @@ object Updater {
         }
     }
 
-    /** Installs through PackageInstaller so Android reports back what happened. */
+    /** Installs through PackageInstaller so Android reports back what happened.
+     *  We deliberately do NOT set USER_ACTION_NOT_REQUIRED: that lets Android silently kill and replace the
+     *  running app the instant the session commits, with no visible step and (on many OEM builds) no automatic
+     *  relaunch afterward - from the user's side the app just vanishes. Requiring the confirmation screen means
+     *  the brief close is expected (it follows a tap the user just made) and the system always relaunches the
+     *  app itself once the confirmed install finishes. */
     private fun session(c: Context, apk: File) {
         val pi = c.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
             apk.inputStream().use { input ->
@@ -195,6 +200,7 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> Updater.report("Updated")
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "code $st"
+                Store.pendingUpdateVersion = "" // the old app is still the one running; nothing to welcome back to
                 Updater.report("Install failed: $msg")
             }
         }
