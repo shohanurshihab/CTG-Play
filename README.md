@@ -13,7 +13,9 @@ Package id `com.ctgplay.app`, label "ftpflix". Kotlin + Jetpack Compose, media3 
 - Every push to `main` builds the app on GitHub Actions and publishes a new release `v1.0.<run number>`.
 - Inside the app: **Settings > App updates > Check for updates**. The app also checks when it opens and shows
   *Install now / Skip this version / Later*. The downloaded file is kept, so pressing Update again installs it
-  without downloading again; old files are deleted after the update is installed.
+  without downloading again; old files are deleted after the update is installed. Installing briefly shows a
+  system confirmation screen, then the app closes and reopens itself on the new version, with a short
+  "Updated to version X" message when it comes back.
 - All builds are signed with the key committed at `app/ctgplay.jks` so a new build installs over the old one.
   (It is a personal app; the key is public on purpose. Builds before v1.0.22 used a different key and need one
   uninstall.)
@@ -44,11 +46,15 @@ Package id `com.ctgplay.app`, label "ftpflix". Kotlin + Jetpack Compose, media3 
 
 **Player** (`PlayerActivity`, plain Activity + media3 `PlayerView`)
 - Resume position, next episode automatically, mark watched, English audio and English subtitles preferred.
-- Tools row at the top right (icons): Subtitles (CC), Audio track (tune), Server (globe), Rotate screen
-  (landscape / portrait / auto), Play in VLC, More (speed, picture fit, +85 s skip, volume, picture-in-picture on
-  phones, software-decoder switch, external player, share link). Lock button (🔒/🔓) blocks touches.
+- Tools row (icons): Subtitles (CC), Audio track (tune), Server (globe), Rotate screen (landscape / portrait /
+  auto), Play in VLC, More (speed, picture fit, +85 s skip, volume, picture-in-picture on phones, software-decoder
+  switch, external player, share link). Lock button (🔒/🔓) blocks touches.
+  **Landscape:** a compact pill-shaped row at the top right. **Portrait:** an MX Player-style full-width strip
+  under the status bar with the icons spread evenly across it (same tools, just more room and less crowding).
 - Title of the video appears with the controls and goes away a few seconds after the last touch / key press.
-- Touch: double-tap = 10 s, swipe left half = brightness, right half = volume. Remote: left/right = 10 s.
+- Touch: double-tap = 10 s, swipe left half = brightness, right half = volume, pinch / spread with two fingers =
+  zoom the video in/out (1x-3x; resets when you change the picture-fit mode or move to the next episode).
+  Remote: left/right = 10 s.
 - Full screen (status / navigation bars hidden, swipe from an edge to peek) and display-cutout aware.
 - **Software decoders**: FFmpeg extension (nextlib 0.7.0 = media3 1.3.1) as a fallback for AC3, E-AC3, DTS,
   TrueHD, HEVC, VP9, AV1 and more. Hardware decoders still go first. Switch in Settings / player More menu.

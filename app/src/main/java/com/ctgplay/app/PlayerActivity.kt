@@ -106,27 +106,59 @@ class PlayerActivity : Activity() {
     // touch gestures
     private var swiped = false
     private var volF = -1f
+    private var pinching = false
+    private var zoomScale = 1f
 
     private fun addPlayerControls() {
-        // one tidy row in the control bar: the everyday tools, plus a "More" menu for the rest
-        // our own row at the top right (the stock bar clips extra buttons off-screen); shown together with the controls
+        // The tools: the everyday ones, plus a "More" menu for the rest.
+        // Landscape: a compact pill-shaped row at the top right, same as before (plenty of width there already).
+        // Portrait: an MX Player-style full-width strip under the status bar, icons spread evenly across it, so
+        // they are not squeezed into one corner and do not crowd the lock button.
         toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
         }
-        rootView.addView(
-            toolRow,
+        rootView.addView(toolRow, toolRowLayoutParams())
+        addIcon(toolRow, R.drawable.ic_cc, "Subtitles and captions") { showSubtitlePicker() }
+        addIcon(toolRow, R.drawable.ic_tune, "Audio track") { showAudioPicker() }
+        serverButton = addIcon(toolRow, R.drawable.ic_globe, "Choose server") { showServerPicker() }
+        addIcon(toolRow, R.drawable.ic_rotate, "Rotate screen") { rotateScreen() }
+        addIcon(toolRow, R.drawable.ic_cone, "Play in VLC") { openVlc() }
+        addIcon(toolRow, R.drawable.ic_more, "More options") { showMoreMenu() }
+    }
+
+    /** Portrait: full-width strip (room for the lock button at the end). Landscape: compact row at the top right. */
+    private fun toolRowLayoutParams(): FrameLayout.LayoutParams {
+        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        return if (portrait) {
+            // right margin clears the lock button's circle (40dp wide, 20dp margin) so the last icon isn't under it
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), Gravity.TOP or Gravity.START).apply {
+                setMargins(0, 0, dp(64), 0)
+            }
+        } else {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP or Gravity.END).apply {
                 setMargins(0, dp(16), dp(72), 0)
-            },
-        )
-        val extra = toolRow
-        addIcon(extra, R.drawable.ic_cc, "Subtitles and captions") { showSubtitlePicker() }
-        addIcon(extra, R.drawable.ic_tune, "Audio track") { showAudioPicker() }
-        serverButton = addIcon(extra, R.drawable.ic_globe, "Choose server") { showServerPicker() }
-        addIcon(extra, R.drawable.ic_rotate, "Rotate screen") { rotateScreen() }
-        addIcon(extra, R.drawable.ic_cone, "Play in VLC") { openVlc() }
-        addIcon(extra, R.drawable.ic_more, "More options") { showMoreMenu() }
+            }
+        }
+    }
+
+    /** Applies the right shape/background for the current orientation to an already-built tool row. */
+    private fun restyleToolRow() {
+        if (!::toolRow.isInitialized) return
+        toolRow.layoutParams = toolRowLayoutParams()
+        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        toolRow.setBackgroundColor(if (portrait) Color.argb(150, 0, 0, 0) else Color.TRANSPARENT)
+        val iconWidth = if (portrait) 0 else dp(40)
+        val iconWeight = if (portrait) 1f else 0f
+        for (i in 0 until toolRow.childCount) {
+            val child = toolRow.getChildAt(i)
+            (child.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = iconWidth
+                lp.weight = iconWeight
+                child.layoutParams = lp
+            }
+        }
+        toolRow.requestLayout()
     }
 
     private fun addIcon(parent: LinearLayout, icon: Int, description: String, action: () -> Unit): android.widget.ImageView =
@@ -214,6 +246,7 @@ class PlayerActivity : Activity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (::titleOverlay.isInitialized) applyOverlayLayout()
+        restyleToolRow()
         goImmersive()
     }
 
@@ -533,6 +566,7 @@ class PlayerActivity : Activity() {
         goImmersive()
         addOverlays()
         addPlayerControls()
+        restyleToolRow()
         applyOverlayLayout()
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
@@ -545,6 +579,25 @@ class PlayerActivity : Activity() {
             }
         })
         toolRow.visibility = if (view.isControllerFullyVisible) View.VISIBLE else View.GONE
+
+        val pinchDetector = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+                pinching = true
+                return true
+            }
+
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                zoomScale = (zoomScale * d.scaleFactor).coerceIn(1f, 3f)
+                view.scaleX = zoomScale
+                view.scaleY = zoomScale
+                return true
+            }
+
+            override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
+                hint("Zoom ${(zoomScale * 100).toInt()}%")
+                handler.postDelayed({ pinching = false }, 80) // swallow the single-finger tap that follows lifting one finger
+            }
+        })
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -563,7 +616,7 @@ class PlayerActivity : Activity() {
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                if (locked) return true
+                if (locked || pinching) return true
                 if (e1 == null) return false
                 if (abs(distanceY) < abs(distanceX)) return false
                 swiped = true
@@ -577,7 +630,8 @@ class PlayerActivity : Activity() {
                 return@setOnTouchListener true
             }
             if (ev.action == MotionEvent.ACTION_DOWN) volF = -1f
-            gestures.onTouchEvent(ev)
+            pinchDetector.onTouchEvent(ev)
+            if (!pinching) gestures.onTouchEvent(ev)
             if (ev.action == MotionEvent.ACTION_UP && swiped) {
                 swiped = false
                 true // a swipe should not also toggle the controls
@@ -656,6 +710,9 @@ class PlayerActivity : Activity() {
                 lastId = mediaItem?.mediaId
                 val idx = player?.currentMediaItemIndex ?: 0
                 showTitle(idx)
+                zoomScale = 1f
+                view.scaleX = 1f
+                view.scaleY = 1f
             }
         })
         p.prepare()
@@ -880,6 +937,9 @@ class PlayerActivity : Activity() {
         val labels = arrayOf("Fit", "Zoom (crop edges)", "Stretch")
         fitIndex = (fitIndex + 1) % modes.size
         view.resizeMode = modes[fitIndex]
+        zoomScale = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
         hint(labels[fitIndex])
     }
 

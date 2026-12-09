@@ -223,20 +223,21 @@ fun FocusButton(
     label: String,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused && enabled }
             .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) Color.White else if (primary) Accent else PanelHi)
-            .clickable(onClick = onClick)
+            .background(if (!enabled) PanelHi.copy(alpha = 0.5f) else if (focused) Color.White else if (primary) Accent else PanelHi)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(
             label,
-            color = if (focused || primary) Color.Black else Color.White,
+            color = if (!enabled) Color.White.copy(alpha = 0.5f) else if (focused || primary) Color.Black else Color.White,
             fontSize = 15.sp,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
