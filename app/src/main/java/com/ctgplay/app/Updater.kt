@@ -56,36 +56,62 @@ object Updater {
         }
     }
 
+    private class Release(val tag: String, val url: String?, val size: Long)
+
+    /** GitHub's API: gives the asset size, but allows only 60 anonymous requests an hour per internet connection. */
+    private fun viaApi(): Release? {
+        get("https://api.github.com/repos/$REPO/releases/latest").use { r ->
+            if (!r.isSuccessful) return null // 403 / 429 = hourly limit reached
+            val j = JSONObject(r.body!!.string())
+            val assets = j.optJSONArray("assets")
+            var url: String? = null
+            var size = 0L
+            if (assets != null) for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name").endsWith(".apk")) {
+                    url = a.optString("browser_download_url")
+                    size = a.optLong("size")
+                }
+            }
+            return Release(j.optString("tag_name"), url, size)
+        }
+    }
+
+    /** No hourly limit here: /releases/latest redirects to /releases/tag/<tag>, and the APK is always named CtgPlay.apk. */
+    private fun viaWeb(): Release? {
+        get("https://github.com/$REPO/releases/latest").use { r ->
+            val tag = r.request.url.encodedPath.substringAfter("/releases/tag/", "")
+            if (!r.isSuccessful || tag.isEmpty()) return null
+            return Release(tag, "https://github.com/$REPO/releases/download/$tag/CtgPlay.apk", 0L)
+        }
+    }
+
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
         status = "Checking..."
         try {
-            get("https://api.github.com/repos/$REPO/releases/latest").use { r ->
-                if (!r.isSuccessful) { status = "No update information found (${r.code})"; return@withContext false }
-                val j = JSONObject(r.body!!.string())
-                val tag = j.optString("tag_name")
-                val n = tag.substringAfterLast('.').toIntOrNull() ?: 0
-                val assets = j.optJSONArray("assets")
-                var url: String? = null
-                var size = 0L
-                if (assets != null) for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) {
-                        url = a.optString("browser_download_url")
-                        size = a.optLong("size")
-                    }
-                }
-                if (n > BuildConfig.VERSION_CODE && url != null) {
-                    apkUrl = url
-                    apkSize = size
-                    apkNumber = n
-                    available = tag.removePrefix("v")
-                    status = "Version ${available} is available"
-                    true
-                } else {
-                    available = null
-                    status = "You have the latest version (${BuildConfig.VERSION_NAME})"
-                    false
-                }
+            val rel = (try {
+                viaApi()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }) ?: viaWeb()
+            if (rel == null) {
+                status = "No update information found"
+                return@withContext false
+            }
+            val n = rel.tag.substringAfterLast('.').toIntOrNull() ?: 0
+            if (n > BuildConfig.VERSION_CODE && rel.url != null) {
+                apkUrl = rel.url
+                apkSize = rel.size
+                apkNumber = n
+                available = rel.tag.removePrefix("v")
+                status = "Version ${available} is available"
+                true
+            } else {
+                available = null
+                status = "You have the latest version (${BuildConfig.VERSION_NAME})"
+                false
             }
         } catch (e: Exception) {
             status = "Could not check: " + (e.message ?: "network error")

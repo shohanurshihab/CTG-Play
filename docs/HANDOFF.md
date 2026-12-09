@@ -101,6 +101,14 @@ Written without an Android SDK, so the first CI run and a test on the real TV ar
 - **Still open:** R8/minify (skipped, untestable here), moving the signing key and passwords from the public repo into GitHub
   Secrets, and checking the new notification permission flow on a real device.
 
+## Update check fallback (session 3, later)
+- Symptom: old installs showed "No update information found (403)". The app called `api.github.com/.../releases/latest`
+  anonymously; GitHub allows only 60 such requests per hour per IP, and shared connections (CGNAT, ISPs) exhaust it.
+- Fix: `Updater.check()` tries the API, and on any non-success falls back to `https://github.com/<repo>/releases/latest`
+  (follows the redirect to `/releases/tag/<tag>`, no rate limit) and builds the download URL
+  `.../releases/download/<tag>/CtgPlay.apk` (the workflow always names the asset CtgPlay.apk; size is unknown, so the size
+  check is skipped). Installs older than this fix still use the API only and must be updated once by hand from the Releases page.
+
 ## Working on this repo
 - No Android SDK in the agent sandbox: **compile only through CI**. Dispatch a build on a branch with
   `gh api -X POST repos/shohanurshihab/ctg-play/actions/workflows/build.yml/dispatches -f ref=<branch>` and poll the run.
