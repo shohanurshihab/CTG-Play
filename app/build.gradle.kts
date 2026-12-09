@@ -25,7 +25,11 @@ android {
     signingConfigs {
         // fixed key so each new build can install over the previous one (needed for in-app updates)
         create("fixed") {
-            storeFile = file("ctgplay.keystore")
+            storeFile = file("ctgplay.jks")
+            storeType = "jks"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             storePassword = "ctgplay123"
             keyAlias = "ctgplay"
             keyPassword = "ctgplay123"
