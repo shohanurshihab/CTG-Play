@@ -91,13 +91,71 @@ private fun enqueueDownload(ctx: Context, v: DirEntry) {
     }
 }
 
+/** Options for one video file: play, play with another app, share details, copy link, save. */
+@Composable
+private fun FileMenu(movie: Movie, v: DirEntry, index: Int, folder: Folder, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val details = listOfNotNull(
+        Names.baseName(v.name),
+        fmtSize(v.size).takeIf { it.isNotEmpty() },
+        Uri.parse(v.url).host,
+    ).joinToString("  •  ")
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Panel)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(details, fontSize = 14.sp, color = Dim, maxLines = 4)
+            FocusButton("Play", Modifier.fillMaxWidth(), primary = true) {
+                onDismiss()
+                startPlay(ctx, movie, folder, index)
+            }
+            FocusButton("Play with...", Modifier.fillMaxWidth()) {
+                onDismiss()
+                try {
+                    ctx.startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(v.url), "video/*"),
+                            "Play with",
+                        )
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(ctx, "No other player installed", Toast.LENGTH_LONG).show()
+                }
+            }
+            FocusButton("Share details", Modifier.fillMaxWidth()) {
+                onDismiss()
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, movie.title)
+                    .putExtra(Intent.EXTRA_TEXT, movie.title + "\n" + details + "\n" + v.url)
+                ctx.startActivity(Intent.createChooser(send, "Share"))
+            }
+            FocusButton("Copy link", Modifier.fillMaxWidth()) {
+                onDismiss()
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Video link", v.url))
+                Toast.makeText(ctx, "Link copied", Toast.LENGTH_SHORT).show()
+            }
+            if (!Device.tv) {
+                FocusButton("Save to device", Modifier.fillMaxWidth()) {
+                    onDismiss()
+                    enqueueDownload(ctx, v)
+                }
+            }
+            FocusButton("Close", Modifier.fillMaxWidth(), onClick = onDismiss)
+        }
+    }
+}
+
 @Composable
 private fun FileRow(
     text: String,
     trailing: String?,
     highlight: Boolean,
-    showSave: Boolean,
-    onSave: () -> Unit,
+    onMenu: () -> Unit,
     onClick: () -> Unit,
 ) {
     Row(
@@ -106,9 +164,7 @@ private fun FileRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FocusRow(text, Modifier.weight(1f), trailing, highlight, onClick)
-        if (showSave) {
-            FocusButton("Save", onClick = onSave)
-        }
+        FocusButton("⋮", onClick = onMenu)
     }
 }
 
@@ -128,6 +184,10 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
     var similar by remember(movie.url) { mutableStateOf<List<Movie>>(emptyList()) }
     var focusedOnce by remember(movie.url) { mutableStateOf(false) }
     val playFocus = remember { FocusRequester() }
+    var menu by remember(movie.url) { mutableStateOf<Triple<DirEntry, Int, Folder>?>(null) }
+    menu?.let { (v, i, f) ->
+        FileMenu(movie.copy(serverUrls = (listOf(movie.url) + movie.serverUrls).distinct()), v, i, f) { menu = null }
+    }
 
     LaunchedEffect(movie.url) {
         try {
@@ -325,8 +385,7 @@ fun DetailScreen(movie: Movie, onOpen: (Movie) -> Unit) {
                             else if (Store.isDone(v.url)) "Watched"
                             else fmtSize(v.size).ifEmpty { null },
                             highlight = pos > 0,
-                            showSave = !Device.tv,
-                            onSave = { enqueueDownload(ctx, v) },
+                            onMenu = { menu = Triple(v, i, ef) },
                         ) {
                             startPlay(ctx, movie.copy(serverUrls = playbackMovie.serverUrls), ef, i)
                         }

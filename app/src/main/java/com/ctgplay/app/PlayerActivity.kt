@@ -73,6 +73,7 @@ class PlayerActivity : Activity() {
     private lateinit var rootView: FrameLayout
     private lateinit var lockButton: TextView
     private lateinit var titleOverlay: TextView
+    private lateinit var toolRow: LinearLayout
     private lateinit var adjustmentPanel: LinearLayout
     private lateinit var adjustmentLabel: TextView
     private lateinit var adjustmentSlider: ProgressBar
@@ -108,7 +109,18 @@ class PlayerActivity : Activity() {
 
     private fun addPlayerControls() {
         // one tidy row in the control bar: the everyday tools, plus a "More" menu for the rest
-        val extra = view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_extra_controls)
+        // our own row at the top right (the stock bar clips extra buttons off-screen); shown together with the controls
+        toolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        rootView.addView(
+            toolRow,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(14), dp(74), 0)
+            },
+        )
+        val extra = toolRow
         addControl(extra, "Subtitles and captions", "Subtitles") { showSubtitlePicker() }
         addControl(extra, "Audio track", "Audio") { showAudioPicker() }
         serverButton = addControl(extra, "Choose server", "Server") { showServerPicker() }
@@ -149,17 +161,23 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            minWidth = dp(76)
+            minWidth = dp(64)
             setPadding(dp(14), dp(8), dp(14), dp(8))
+            textSize = 14f
             contentDescription = description
-            setBackgroundResource(android.R.drawable.list_selector_background)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun box(c: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(c); cornerRadius = dp(10).toFloat() }
+                addState(intArrayOf(android.R.attr.state_focused), box(Color.rgb(242, 179, 61)))
+                addState(intArrayOf(android.R.attr.state_pressed), box(Color.rgb(242, 179, 61)))
+                addState(intArrayOf(), box(Color.argb(170, 0, 0, 0)))
+            }
             setOnClickListener {
                 if (locked) return@setOnClickListener
                 view.showController()
                 action()
             }
             parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                setMargins(dp(6), 0, dp(6), 0)
+                setMargins(dp(4), 0, dp(4), 0)
             })
         }
 
@@ -167,18 +185,19 @@ class PlayerActivity : Activity() {
 
     private fun addOverlays() {
         titleOverlay = TextView(this).apply {
-            textSize = 18f
+            textSize = 17f
             setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setShadowLayer(8f, 0f, 2f, Color.BLACK)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             maxLines = 3
-            setBackgroundColor(Color.argb(175, 0, 0, 0))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.42f).toInt()
             visibility = View.GONE
             alpha = 0f
         }
         rootView.addView(
             titleOverlay,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                setMargins(dp(18), dp(18), dp(18), 0)
+                setMargins(dp(28), dp(16), dp(18), 0)
             },
         )
 
@@ -207,12 +226,13 @@ class PlayerActivity : Activity() {
         )
 
         lockButton = TextView(this).apply {
-            textSize = 12f
+            textSize = 20f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            minWidth = dp(68)
-            setBackgroundColor(Color.argb(190, 0, 0, 0))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.argb(170, 0, 0, 0))
+            }
             isFocusable = true
             isClickable = true
             setOnClickListener {
@@ -225,8 +245,8 @@ class PlayerActivity : Activity() {
         }
         rootView.addView(
             lockButton,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, dp(18), dp(18), 0)
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(14), dp(22), 0)
             },
         )
         updateLockButton()
@@ -234,7 +254,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun updateLockButton() {
-        lockButton.text = if (locked) "Unlock" else "Lock"
+        lockButton.text = if (locked) "🔒" else "🔓"
         lockButton.contentDescription = if (locked) "Unlock player" else "Lock player"
     }
 
@@ -452,6 +472,7 @@ class PlayerActivity : Activity() {
         addPlayerControls()
         // title and tools appear with the controls (tap the screen) and fade out a few seconds after the last touch or key press
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
+            toolRow.visibility = if (vis == View.VISIBLE) View.VISIBLE else View.GONE
             if (vis == View.VISIBLE) {
                 showTitle(player?.currentMediaItemIndex ?: start, autoHide = false)
             } else {
@@ -459,6 +480,7 @@ class PlayerActivity : Activity() {
                 handler.post(hideTitleOverlay)
             }
         })
+        toolRow.visibility = if (view.isControllerFullyVisible) View.VISIBLE else View.GONE
 
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
