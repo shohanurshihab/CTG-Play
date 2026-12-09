@@ -29,7 +29,8 @@ fun SettingsScreen() {
     var key by remember { mutableStateOf(Store.tmdbKeyOverride) }
     var subs by remember { mutableStateOf(Store.subsDefault) }
     var autoNext by remember { mutableStateOf(Store.autoNext) }
-    var sources by remember { mutableStateOf(Store.sources()) }
+    var sources by remember(RemoteConfig.revision) { mutableStateOf(Store.sources()) }
+    var cfgUrl by remember { mutableStateOf(Store.configUrl) }
     var roots by remember { mutableStateOf(Store.roots()) }
     var newUrl by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
@@ -86,8 +87,37 @@ fun SettingsScreen() {
             Store.autoNext = autoNext
         }
 
+        // ---- remote config
+        Text("Remote config", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        Text(
+            "Servers, the TMDB key and feature switches can be updated from a config file without a new app version. " +
+                "Your own server list and TMDB key (set below) always take priority.",
+            color = Dim, fontSize = 13.sp,
+        )
+        Text(RemoteConfig.describe() + if (RemoteConfig.status.isNotBlank()) ". " + RemoteConfig.status else "", color = Dim, fontSize = 13.sp)
+        OutlinedTextField(
+            value = cfgUrl,
+            onValueChange = {
+                cfgUrl = it
+                Store.configUrl = it
+            },
+            singleLine = true,
+            placeholder = { Text("Config URL (empty = default)") },
+            modifier = Modifier.fillMaxWidth(w),
+        )
+        FocusButton("Refresh config now") {
+            scope.launch {
+                val changed = RemoteConfig.refresh(force = true)
+                sources = Store.sources()
+                note = if (changed) "Config updated." else RemoteConfig.status.ifBlank { "No change." }
+            }
+        }
+
         // ---- servers
         Text("Servers", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        if (Store.sourcesFromConfig()) {
+            Text("These servers come from the config file. Adding your own server replaces this list.", color = Dim, fontSize = 13.sp)
+        }
         sources.forEach { s ->
             Row(
                 Modifier.fillMaxWidth(w),
@@ -161,7 +191,7 @@ fun SettingsScreen() {
             Store.clearHistory()
             note = "Watch history cleared. Reopen Home to see it."
         }
-        FocusButton("Reset servers and home rows to default") {
+        FocusButton("Reset servers and home rows (back to the config / default servers)") {
             Store.resetSources()
             Store.resetRoots()
             sources = Store.sources()

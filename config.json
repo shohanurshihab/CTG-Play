@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "refresh_hours": 6,
+  "servers": [
+    { "name": "CTG Hall", "url": "https://ctghall.com/Data/" },
+    { "name": "CTG Fun", "url": "https://media.ctgfun.com/" }
+  ],
+  "tmdb_api_key": "",
+  "features": {
+    "next_episode_card": true,
+    "skip_intro": true,
+    "library_filters": true,
+    "auto_soft_fallback": true
+  }
+}

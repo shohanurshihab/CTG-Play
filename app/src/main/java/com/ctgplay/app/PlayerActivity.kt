@@ -324,7 +324,7 @@ class PlayerActivity : Activity() {
             e.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
             e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
             e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-        if (!decoderProblem || player == null) return false
+        if (!decoderProblem || player == null || !RemoteConfig.flag("auto_soft_fallback")) return false
         val audio = failedTrackIsAudio(e)
         val enabled = if (audio != null) enableSoftFor(audio) else (enableSoftFor(true) || enableSoftFor(false))
         if (!enabled) return false
@@ -440,10 +440,10 @@ class PlayerActivity : Activity() {
         val series = urls.size > 1
         // intro: only for episodes, in the first minutes
         skipIntroBtn.visibility =
-            if (!locked && series && idx !in introDone && pos in 4_000L..240_000L && p.isPlaying) View.VISIBLE else View.GONE
+            if (!locked && series && RemoteConfig.flag("skip_intro") && idx !in introDone && pos in 4_000L..240_000L && p.isPlaying) View.VISIBLE else View.GONE
         // next episode: counts down over the last 10 seconds
         val remain = if (dur > 0 && dur != C.TIME_UNSET) dur - pos else Long.MAX_VALUE
-        val show = !locked && Store.autoNext && p.hasNextMediaItem() && idx !in nextCancelled && remain in 1L..10_000L
+        val show = !locked && Store.autoNext && RemoteConfig.flag("next_episode_card") && p.hasNextMediaItem() && idx !in nextCancelled && remain in 1L..10_000L
         if (show) {
             val nextName = names.getOrNull(idx + 1).orEmpty()
             nextText.text = "Next episode in ${(remain + 999) / 1000} s\n" + nextName
@@ -978,7 +978,7 @@ class PlayerActivity : Activity() {
 
             override fun onTracksChanged(tracks: Tracks) {
                 // Video plays but no audio: no audio track is playable by the hardware decoders. Use FFmpeg for audio only.
-                if (Store.softDecoders || sessionSoftAudio) return
+                if (Store.softDecoders || sessionSoftAudio || !RemoteConfig.flag("auto_soft_fallback")) return
                 val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it, true) } }) {
                     if (enableSoftFor(true)) {

@@ -25,9 +25,20 @@ object Store {
             sp.edit().putString("tmdb", v.trim()).apply()
         }
 
-    /** Key typed in Settings, otherwise the one built into the APK. */
+    // ---- remote config (see RemoteConfig) ----
+    var configUrl: String
+        get() = sp.getString("config_url", "") ?: ""
+        set(v) { sp.edit().putString("config_url", v.trim()).apply() }
+    var configJson: String
+        get() = sp.getString("config_json", "") ?: ""
+        set(v) { sp.edit().putString("config_json", v).apply() }
+    var configAt: Long
+        get() = sp.getLong("config_at", 0L)
+        set(v) { sp.edit().putLong("config_at", v).apply() }
+
+    /** Key typed in Settings, then the one from the config file, then the one built into the APK. */
     val tmdbKey: String
-        get() = tmdbKeyOverride.ifBlank { BuildConfig.TMDB_API_KEY.ifBlank { defaultKey() } }
+        get() = tmdbKeyOverride.ifBlank { RemoteConfig.tmdbKey() ?: BuildConfig.TMDB_API_KEY.ifBlank { defaultKey() } }
 
     // Built-in fallback key, lightly obfuscated (XOR + Base64) so it isn't plain text in the APK.
     private fun defaultKey(): String = try {
@@ -105,8 +116,9 @@ object Store {
         Source("CTG Fun", "https://media.ctgfun.com/"),
     )
 
-    fun sources(): List<Source> {
-        val s = sp.getString("sources", null) ?: return defaultSources()
+    /** The user's own server list, or null if they never changed it. */
+    private fun userSources(): List<Source>? {
+        val s = sp.getString("sources", null) ?: return null
         return try {
             val a = JSONArray(s)
             (0 until a.length()).map {
@@ -118,13 +130,20 @@ object Store {
         }
     }
 
+    /** The user's own list if they made one (it replaces the others), else the config file's list, else the built-in one. */
+    fun sources(): List<Source> = userSources() ?: RemoteConfig.servers() ?: defaultSources()
+
+    /** True while the servers shown come from the config file (the user has not made their own list). */
+    fun sourcesFromConfig(): Boolean = userSources() == null && RemoteConfig.servers() != null
+
     private fun saveSources(list: List<Source>) {
         val a = JSONArray(list.map { JSONObject().put("name", it.name).put("url", it.url) })
         sp.edit().putString("sources", a.toString()).apply()
     }
 
     fun addSource(s: Source) {
-        val cur = sources()
+        // the first server the user adds starts their own list, which replaces the config / built-in one
+        val cur = userSources() ?: emptyList()
         if (cur.none { it.url == s.url }) saveSources(cur + s)
     }
 

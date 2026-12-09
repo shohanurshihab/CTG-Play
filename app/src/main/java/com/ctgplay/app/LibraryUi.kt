@@ -95,7 +95,7 @@ fun PosterGrid(
 
 @Composable
 fun LibraryRootScreen(onEnter: (Screen) -> Unit) {
-    val sources = remember { Store.sources() }
+    val sources = remember(RemoteConfig.revision) { Store.sources() }
     val state = remember { Memory.grid("library-root") }
     var initialDone by remember { mutableStateOf(false) }
     val restoreUrl = remember { Memory.takeRestore() }
@@ -246,7 +246,7 @@ fun LibraryScreen(
             Memory.saveLibraryFilter(url, Memory.LibraryFilter(query, sortNew))
         }
         if (titles.isNotEmpty()) {
-            FocusButton(if (filtersActive) "Filters •" else "Filters") { showFilters = true }
+            if (RemoteConfig.flag("library_filters")) FocusButton(if (filtersActive) "Filters •" else "Filters") { showFilters = true }
             FocusButton(if (added) "Added to Home" else "Add to Home") {
                 Store.addRoot(Root(rowName, url))
                 added = true

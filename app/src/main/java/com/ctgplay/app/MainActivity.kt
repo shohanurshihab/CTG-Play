@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        RemoteConfig.load()
 
         // one app for both: TVs and boxes without a touchscreen get the remote-control layout
         Device.detect(this)
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
             Store.pendingUpdateVersion = ""
             android.widget.Toast.makeText(this, "Updated to version $justUpdatedTo", android.widget.Toast.LENGTH_LONG).show()
         }
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { RemoteConfig.refresh() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             Updater.cleanup(this@MainActivity)
             Updater.check()
